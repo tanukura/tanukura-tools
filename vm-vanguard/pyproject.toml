@@ -1,0 +1,54 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "vm-vanguard"
+version = "0.1.0"
+description = "Tanukura Bento microVM orchestrator & Pydantic AI SmolvmCliBackend runtime: ephemeral microVMs for untrusted agent runs, named reboot-surviving persistent VMs for durable DBs, web services, and source-buildable Apache-2.0 single-binary Kubernetes (K3s / K0s), with automatic model-RAM reclamation across the Tanukura Bento Suite."
+readme = "README.md"
+license = { text = "AGPL-3.0-only" }
+authors = [{ name = "Tanukura" }]
+requires-python = ">=3.11"
+dependencies = [
+    "anyio>=4.4.0",
+    "fastapi>=0.115.0",
+    "httpx>=0.27.0",
+    "pillow>=11.0.0",
+    "pydantic>=2.9.0",
+    "rich>=13.9.0",
+    "typer>=0.12.0",
+    "uvicorn>=0.32.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.3.0",
+    "ruff>=0.8.0",
+]
+agent = [
+    "pydantic-ai-slim>=0.1.0",
+]
+
+[project.scripts]
+vm-vanguard = "vm_vanguard.cli:app"
+vvanguard = "vm_vanguard.cli:app"
+
+[project.entry-points."code_puppy.plugins"]
+vm_vanguard = "vm_vanguard.code_puppy_plugin:register_legacy_callbacks"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/vm_vanguard"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+extend-exclude = [".pytest_tmp"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+ignore = ["E501"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "--basetemp=.pytest_tmp"

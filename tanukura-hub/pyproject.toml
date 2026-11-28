@@ -1,0 +1,44 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "tanukura-hub"
+version = "0.1.0"
+description = "Unified Code Puppy slash-command hub (/tanukura, /t, /狸), multi-stage Tab completer, cartridge loadout manager, and interactive termflow TUI Control Center for Tanukura · Bento."
+readme = "README.md"
+license = { text = "AGPL-3.0-only" }
+authors = [{ name = "Tanukura" }]
+requires-python = ">=3.11"
+dependencies = [
+    "pydantic>=2.9.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.3.0",
+    "ruff>=0.8.0",
+]
+
+[project.scripts]
+tanukura-hub = "tanukura_hub.cli:main"
+thub = "tanukura_hub.cli:main"
+
+[project.entry-points."code_puppy.plugins"]
+tanukura = "tanukura_hub.code_puppy_plugin:register_code_puppy_plugin"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/tanukura_hub"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+extend-exclude = [".pytest_tmp"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+ignore = ["E501"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "--basetemp=.pytest_tmp"

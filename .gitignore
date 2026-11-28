@@ -1,0 +1,26 @@
+# Python / uv / test caches
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+.pytest_cache/
+.pytest_tmp/
+.ruff_cache/
+.mypy_cache/
+dist/
+build/
+*.egg-info/
+
+# Secrets & local state
+.env
+.env.*
+*.sqlite
+*.db
+*.pem
+*.key
+
+# OS / IDE
+.DS_Store
+Thumbs.db

@@ -1,0 +1,54 @@
+[project]
+name = "tanukura-tools"
+version = "0.1.0"
+description = "Tanukura Bento Suite domain cartridges and unified Code Puppy hub."
+readme = "README.md"
+license = { text = "AGPL-3.0-only" }
+authors = [{ name = "Tanukura" }]
+requires-python = ">=3.11"
+dependencies = [
+    "chroma-canon",
+    "cipher-crest",
+    "folio-forge",
+    "layout-lens",
+    "mesh-marshal",
+    "schema-smith",
+    "sonic-synthesis",
+    "tanukura-hub",
+    "vm-vanguard",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.3.0",
+    "ruff>=0.8.0",
+]
+
+[tool.uv.workspace]
+members = [
+    "chroma-canon",
+    "cipher-crest",
+    "folio-forge",
+    "layout-lens",
+    "mesh-marshal",
+    "schema-smith",
+    "sonic-synthesis",
+    "tanukura-hub",
+    "vm-vanguard",
+]
+
+[tool.uv.sources]
+chroma-canon = { workspace = true }
+cipher-crest = { workspace = true }
+folio-forge = { workspace = true }
+layout-lens = { workspace = true }
+mesh-marshal = { workspace = true }
+schema-smith = { workspace = true }
+sonic-synthesis = { workspace = true }
+tanukura-hub = { workspace = true }
+vm-vanguard = { workspace = true }
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+extend-exclude = [".pytest_tmp"]

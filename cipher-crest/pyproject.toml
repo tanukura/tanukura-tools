@@ -1,0 +1,50 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "cipher-crest"
+version = "0.1.0"
+description = "Standards-governed cryptographic envelope inspector, RFC 7515/7519/8725 JWT & RFC 7517/7638 JWK validator, OpenSSH & X.509 PEM auditor, NIST FIPS 180-4/202 & W3C SRI hash manifest engine, and ISO/IEC 5962 SPDX & ECMA-424 CycloneDX SBOM auditor for Code Puppy and Tanukura Bento."
+readme = "README.md"
+license = { text = "AGPL-3.0-only" }
+authors = [{ name = "Tanukura" }]
+requires-python = ">=3.11"
+dependencies = [
+    "pillow>=11.0.0",
+    "pydantic>=2.9.0",
+    "rich>=13.9.0",
+    "typer>=0.12.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.3.0",
+    "ruff>=0.8.0",
+]
+agent = [
+    "pydantic-ai-slim>=0.1.0",
+]
+
+[project.scripts]
+cipher-crest = "cipher_crest.cli:app"
+ccrest = "cipher_crest.cli:app"
+
+[project.entry-points."code_puppy.plugins"]
+cipher_crest = "cipher_crest.code_puppy_plugin:register_legacy_callbacks"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/cipher_crest"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+extend-exclude = [".pytest_tmp"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+ignore = ["E501"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "--basetemp=.pytest_tmp"
