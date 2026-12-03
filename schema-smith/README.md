@@ -1,10 +1,25 @@
-﻿<p align="left">
-  <img src="docs/assets/tanukura-bento-shield.svg" alt="Tanukura Bento Suite" width="328" height="64" />
-</p>
+<div align="center">
+
+<a href="https://github.com/tanukura">
+  <img src="docs/assets/tanukura-bento-shield.svg" alt="Tanukura Bento Suite v0.0.1" width="328" />
+</a>
+
+<br />
 
 # Schema Smith (`schema-smith`)
 
-**Standards-Governed Universal Schema Validation, Any-to-Any Translation, Cross-Format Semantic Drift Diffing, SQLite `EXPLAIN QUERY PLAN` Analyzer, and Entity-Relationship (ER) Visual-Feedback Studio for Code Puppy & Tanukura Bento.**
+**Standards-Governed Universal Schema Validation, Any-to-Any Translation, Cross-Format Semantic Drift Diffing, SQLite `EXPLAIN QUERY PLAN` Analyzer, and Entity-Relationship (ER) Visual-Feedback Studio for Code Puppy &amp; Tanukura Bento**
+
+<p>
+  <a href="https://github.com/tanukura"><img src="https://img.shields.io/badge/Tanukura-Bento_v0.0.1-BA2F1D?style=flat" alt="Tanukura Bento v0.0.1" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-0EA5E9?style=flat" alt="License MIT" /></a>
+  <a href="DESIGN.md"><img src="https://img.shields.io/badge/Docs-DESIGN.md-10B981?style=flat" alt="Design Doc" /></a>
+  <img src="https://img.shields.io/badge/Engine-Zero_Ports_%2B_Zero_Daemons-06B6D4?style=flat" alt="Zero Ports + Zero Daemons" />
+  <img src="https://img.shields.io/badge/Standards-ISO_%C2%B7_IETF_%C2%B7_W3C_%C2%B7_NIST_%C2%B7_Ecma-8B5CF6?style=flat" alt="Standards Governed" />
+  <img src="https://img.shields.io/badge/Agentic-Code_Puppy_%2B_Pax_Plugin-F59E0B?style=flat" alt="Code Puppy + Pax Plugin" />
+</p>
+
+</div>
 
 Zero ports. Zero daemons. Zero background servers. Pure in-process Python 3.12+ library, strict `pydantic` v2 intermediate representation, `pydantic-ai` `FunctionToolset`, Typer CLI (`schema-smith` / `ssmith`), and Code Puppy Universal Constructor (`bento.schema_smith`) installer.
 
@@ -28,12 +43,12 @@ Zero ports. Zero daemons. Zero background servers. Pure in-process Python 3.12+ 
 
 1. **Universal Any-to-Any Schema Translation (`translate_schema`)**
    Parse any of the 7 governed schema formats into a unified `CanonicalSchemaGraph` IR and emit clean, standards-compliant targets:
-   - `PYDANTIC` â€” Python 3.12+ `from pydantic import BaseModel, ConfigDict, Field` models
-   - `JSON_SCHEMA` â€” Draft 2020-12 JSON Schema with `$defs` and `additionalProperties: false`
-   - `OPENAPI` â€” OpenAPI 3.1.0 specification with `components.schemas` and REST CRUD path stubs
-   - `SQL_DDL` â€” ISO/IEC 9075 / SQLite `CREATE TABLE ... STRICT;` + covering `CREATE INDEX` statements
-   - `PROTOBUF` â€” `syntax = "proto3";` `.proto` messages
-   - `TYPESCRIPT` â€” TypeScript `export interface` + `zod` `z.object({...})` contracts
+   - `PYDANTIC` — Python 3.12+ `from pydantic import BaseModel, ConfigDict, Field` models
+   - `JSON_SCHEMA` — Draft 2020-12 JSON Schema with `$defs` and `additionalProperties: false`
+   - `OPENAPI` — OpenAPI 3.1.0 specification with `components.schemas` and REST CRUD path stubs
+   - `SQL_DDL` — ISO/IEC 9075 / SQLite `CREATE TABLE ... STRICT;` + covering `CREATE INDEX` statements
+   - `PROTOBUF` — `syntax = "proto3";` `.proto` messages
+   - `TYPESCRIPT` — TypeScript `export interface` + `zod` `z.object({...})` contracts
 2. **Cross-Format Semantic Drift & Breaking-Change Differ (`diff_schemas`)**
    Compare schemas **across different formats** (e.g. comparing a SQL `CREATE TABLE users` directly against a Python Pydantic `class User(BaseModel)` or OpenAPI 3.1 spec). Automatically normalizes table/model naming (`users` <-> `User`) and flags removed fields, type narrowing, newly required fields without defaults, and tightened nullability.
 3. **In-Memory SQLite `EXPLAIN QUERY PLAN` Full-Table-Scan Analyzer (`analyze_sql_query_plan`)**
@@ -84,4 +99,4 @@ schema-smith install-code-puppy
 
 ## License
 
-Licensed under the **GNU Affero General Public License v3.0 only (`AGPL-3.0-only`)**. See [LICENSE](LICENSE).
+Licensed under the **MIT License (`MIT`)**. See [LICENSE](LICENSE).

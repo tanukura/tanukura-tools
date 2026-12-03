@@ -7,12 +7,12 @@ name = "mesh-marshal"
 version = "0.1.0"
 description = "Standards-governed 3D mesh, CAD & hardware spatial validator, manifold topology analyzer, universal converter, and 4-panel orthographic visual-feedback renderer for Code Puppy and Tanukura Bento."
 readme = "README.md"
-license = { text = "AGPL-3.0-only" }
+license = { text = "MIT" }
 authors = [{ name = "Tanukura" }]
 requires-python = ">=3.11"
 dependencies = [
     "pillow>=11.0.0",
-    "pydantic>=2.9.0",
+    "pydantic>=2.10",
     "rich>=13.9.0",
     "typer>=0.12.0",
 ]
@@ -23,15 +23,12 @@ dev = [
     "ruff>=0.8.0",
 ]
 agent = [
-    "pydantic-ai-slim>=0.1.0",
+    "pydantic-ai-slim>=2.69.0",
 ]
 
 [project.scripts]
 mesh-marshal = "mesh_marshal.cli:app"
 mmarshal = "mesh_marshal.cli:app"
-
-[project.entry-points."code_puppy.plugins"]
-mesh_marshal = "mesh_marshal.code_puppy_plugin:register_legacy_callbacks"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/mesh_marshal"]

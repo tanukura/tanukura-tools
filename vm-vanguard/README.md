@@ -1,4 +1,4 @@
-﻿<div align="center">
+<div align="center">
 
 <a href="https://github.com/tanukura">
   <img src="docs/assets/tanukura-bento-shield.svg" alt="Tanukura Bento Suite v0.0.1" width="328" />
@@ -12,14 +12,14 @@
 
 <p>
   <a href="https://github.com/tanukura"><img src="https://img.shields.io/badge/Tanukura-Bento_v0.0.1-BA2F1D?style=flat" alt="Tanukura Bento v0.0.1" /></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/License-AGPL--3.0--only-0EA5E9?style=flat" alt="License AGPL-3.0-only" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-0EA5E9?style=flat" alt="License MIT" /></a>
   <a href="DESIGN.md"><img src="https://img.shields.io/badge/Docs-DESIGN.md-10B981?style=flat" alt="System Design" /></a>
   <img src="https://img.shields.io/badge/Bento_Port-8775_(Optional)-7C3AED?style=flat" alt="Bento Port 8775" />
 </p>
 
 <p>
   <img src="https://img.shields.io/badge/Python-3.12+-3776AB?style=flat&logo=python&logoColor=white" alt="Python 3.12+" />
-  <img src="https://img.shields.io/badge/Pydantic_AI-SmolvmCliBackend-E92063?style=flat&logo=pydantic&logoColor=white" alt="Pydantic AI SmolvmCliBackend" />
+  <img src="https://img.shields.io/badge/Pydantic_AI-SmolvmCliBackend-E92063?style=flat&logo=pydantic&logoColor=white" alt="Pydantic AI SmolvmCliBackend" /> <!-- bento-guard: allow (shields.io badge slug, not a secret) -->
   <img src="https://img.shields.io/badge/MicroVM-SmolVM_(WHPX_%2F_KVM_%2F_HVF)-10B981?style=flat&logo=linux&logoColor=white" alt="SmolVM" />
   <img src="https://img.shields.io/badge/Kubernetes-CNCF_K3s_%2F_K0s_(Apache--2.0)-326CE5?style=flat&logo=kubernetes&logoColor=white" alt="CNCF K3s / K0s" />
   <img src="https://img.shields.io/badge/SQLite-WAL_State_%2B_Event_Bus-003B57?style=flat&logo=sqlite&logoColor=white" alt="SQLite WAL" />
@@ -27,8 +27,8 @@
 
 <p>
   <em>
-    Hardware-isolated microVMs that cost <strong>0 MB of RAM</strong> when stoppedâ€”giving you ephemeral untrusted agent sandboxes,
-    reboot-surviving persistent databases, web services, and source-buildable single-binary Kubernetes without Docker Desktop bloat Â·
+    Hardware-isolated microVMs that cost <strong>0 MB of RAM</strong> when stopped—giving you ephemeral untrusted agent sandboxes,
+    reboot-surviving persistent databases, web services, and source-buildable single-binary Kubernetes without Docker Desktop bloat ·
     Part of the <a href="https://github.com/tanukura"><strong>Tanukura Bento</strong></a> local-first AI developer platform.
   </em>
 </p>
@@ -39,7 +39,7 @@
 
 ## Overview
 
-**VM Vanguard** (`vm-vanguard` / `vvanguard`) is the virtualization and sandboxed-compute Bento of the **Tanukura** ecosystem. Built natively on **`SmolvmCliBackend`** (100% wire- and contract-compliant with **`pydantic`** and **`pydantic-ai`** `WorkspaceBackend` / `WorkspaceRef`), it replaces heavy 3â€“4 GB Docker Desktop background daemons with on-demand hardware microVMs:
+**VM Vanguard** (`vm-vanguard` / `vvanguard`) is the virtualization and sandboxed-compute Bento of the **Tanukura** ecosystem. Built natively on **`SmolvmCliBackend`** (100% wire- and contract-compliant with **`pydantic`** and **`pydantic-ai`** `WorkspaceBackend` / `WorkspaceRef`), it replaces heavy 3–4 GB Docker Desktop background daemons with on-demand hardware microVMs:
 
 1. **Ephemeral MicroVMs for Untrusted Agent Runs (`VmLifecycleClass.EPHEMERAL`):**
    - Boots a fresh `pydantic-ai-<32hex>` microVM with its own Linux kernel, blocked network egress by default, and a 10 MiB stdout/stderr cap.
@@ -59,7 +59,7 @@
 
 ---
 
-## Tanukura Â· Bento Platform Synergy (`v0.0.1`)
+## Tanukura · Bento Platform Synergy (`v0.0.1`)
 
 | Sibling Bento | Port | How `vm-vanguard` Connects |
 | :--- | :---: | :--- |
@@ -112,8 +112,8 @@ vvanguard serve --port 8775
 
 ## License
 
-GNU Affero General Public License v3.0 only ([`AGPL-3.0-only`](LICENSE)).
+MIT License ([`MIT`](LICENSE)).
 
 <div align="center">
-  <sub>Crafted by <a href="https://github.com/tanukura"><strong>Tanukura</strong></a> Â· Part of the <strong>Bento v0.0.1</strong> Platform Â· <a href="DESIGN.md">Architecture &amp; Design</a></sub>
+  <sub>Crafted by <a href="https://github.com/tanukura"><strong>Tanukura</strong></a> · Part of the <strong>Bento v0.0.1</strong> Platform · <a href="DESIGN.md">Architecture &amp; Design</a></sub>
 </div>

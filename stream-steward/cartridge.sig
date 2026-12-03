@@ -1,0 +1,15 @@
+{
+  "alg": "EdDSA",
+  "executable_merkle_root": "d5d81580492ac4a27e3bf0576490f82c7a0e2b135808a030871cbae7f57eb2d2",
+  "jws": "eyJhbGciOiJFZERTQSIsImtpZCI6Ik1wclo4cnBxT0Y4bDlzUVI1S1VBcWwtS3RqZl96Y1FweGFwQkRDM0ExeDQiLCJ0eXAiOiJKT1NFIn0.eyJleGVjdXRhYmxlX21lcmtsZV9yb290IjoiZDVkODE1ODA0OTJhYzRhMjdlM2JmMDU3NjQ5MGY4MmM3YTBlMmIxMzU4MDhhMDMwODcxY2JhZTdmNTdlYjJkMiIsImtpZCI6Ik1wclo4cnBxT0Y4bDlzUVI1S1VBcWwtS3RqZl96Y1FweGFwQkRDM0ExeDQiLCJtYW5pZmVzdF9zaGEyNTYiOiI2YTkzYzg5ZGJlOGUxOTIzMWQ3NmU5ZmMxYTFmMmZiNmY3NDJkNTY3ZTdlZGZiZDg1YjkzOTBlMjAxNDA4OWExIiwic2JvbV9zaGEyNTYiOiJkYWI4YjRlYjVkZjQ3NTM2OGEyYzhjNTRkZjJiOGQ4MjZhZTZkNjdhMmQzNDljMDNjN2FiYWZmMTM2ODI1MmFmIiwic2lnbmVkX2F0IjoiMjAyNi0xMS0yOVQwODowMzo1OS4zNTk4NDErMDA6MDAifQ.ewz-RI_kR3P7_mVYhvWHrBR09iA6TtDjcGsV1yX1hpse8pOGNN4zt7LYiPoOizcNPoWy7LRA5ZwawlyxO1RYDw",
+  "manifest_sha256": "6a93c89dbe8e19231d76e9fc1a1f2fb6f742d567e7edfbd85b9390e2014089a1",
+  "public_jwk": {
+    "alg": "EdDSA",
+    "crv": "Ed25519",
+    "kid": "MprZ8rpqOF8l9sQR5KUAql-Ktjf_zcQpxapBDC3A1x4",
+    "kty": "OKP",
+    "use": "sig",
+    "x": "amsOmyAKoMZhFuvCTnoIihRVSpDILxcGF16XfUdP8K8"
+  },
+  "sbom_sha256": "dab8b4eb5df475368a2c8c54df2b8d826ae6d67a2d349c03c7abaff1368252af"
+}

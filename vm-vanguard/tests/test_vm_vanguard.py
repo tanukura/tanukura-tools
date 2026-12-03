@@ -30,6 +30,7 @@ from vm_vanguard import (
     normalize_persistent_vm_id,
     render_vm_fleet_card,
 )
+from vm_vanguard.bento_bridge import DEFAULT_BENTO_PORT, auth_headers
 from vm_vanguard.runtime import WorkspaceError
 
 
@@ -205,7 +206,7 @@ def test_fastapi_control_plane_and_cross_bento_event_reaction(tmp_path: Path) ->
     mgr = VmVanguardManager(store=store, target=VmExecutionTarget.DRY_RUN_SIMULATOR)
     bridge = VmVanguardBentoBridge(mgr, register_bento=False) if False else VmVanguardBentoBridge(mgr)
     app = create_vm_vanguard_app(manager=mgr, bridge=bridge, register_bento=False)
-    client = TestClient(app)
+    client = TestClient(app, base_url=f"http://127.0.0.1:{DEFAULT_BENTO_PORT}")
 
     # Health & Ontology endpoints
     r_health = client.get("/api/health")
@@ -218,7 +219,7 @@ def test_fastapi_control_plane_and_cross_bento_event_reaction(tmp_path: Path) ->
     assert "build_from_source" in r_ont.json()["binary_acquisition_modes"]
 
     # Provision persistent VM via API
-    r_prov = client.post("/api/vms/preset/postgres", params={"name": "api-pg"})
+    r_prov = client.post("/api/vms/preset/postgres", params={"name": "api-pg"}, headers=auth_headers())
     assert r_prov.status_code == 200
     assert r_prov.json()["vm_id"] == "tanukura-vm-api-pg"
     assert r_prov.json()["state"] == "running"
@@ -227,6 +228,7 @@ def test_fastapi_control_plane_and_cross_bento_event_reaction(tmp_path: Path) ->
     r_eph = client.post(
         "/api/vms/ephemeral/run",
         json={"command": "echo pr-check-passed", "memory_mb": 256, "owner_bento": "pr-proctor"},
+        headers=auth_headers(),
     )
     assert r_eph.status_code == 200
     assert r_eph.json()["exit_code"] == 0

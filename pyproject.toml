@@ -1,12 +1,13 @@
 [project]
 name = "tanukura-tools"
 version = "0.1.0"
-description = "Tanukura Bento Suite domain cartridges and unified Code Puppy hub."
+description = "Tanukura Bento Suite domain cartridges, flagship apps, and unified Code Puppy hub."
 readme = "README.md"
-license = { text = "AGPL-3.0-only" }
+license = { text = "MIT" }
 authors = [{ name = "Tanukura" }]
 requires-python = ">=3.11"
 dependencies = [
+    "axiom-arbiter",
     "chroma-canon",
     "cipher-crest",
     "folio-forge",
@@ -26,6 +27,7 @@ dev = [
 
 [tool.uv.workspace]
 members = [
+    "axiom-arbiter",
     "chroma-canon",
     "cipher-crest",
     "folio-forge",
@@ -38,6 +40,7 @@ members = [
 ]
 
 [tool.uv.sources]
+axiom-arbiter = { workspace = true }
 chroma-canon = { workspace = true }
 cipher-crest = { workspace = true }
 folio-forge = { workspace = true }

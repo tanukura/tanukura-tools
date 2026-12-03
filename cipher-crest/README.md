@@ -1,10 +1,25 @@
-﻿<p align="center">
-  <img src="docs/assets/tanukura-bento-shield.svg" alt="Tanukura Bento Suite" width="328" height="64" />
-</p>
+<div align="center">
+
+<a href="https://github.com/tanukura">
+  <img src="docs/assets/tanukura-bento-shield.svg" alt="Tanukura Bento Suite v0.0.1" width="328" />
+</a>
+
+<br />
 
 # Cipher Crest (`cipher-crest`)
 
-**Standards-Governed Cryptographic Envelope Inspector, JWK/OpenSSH/X.509 Key Auditor, NIST FIPS & W3C SRI Digest Engine, and ISO/IEC 5962 SPDX & ECMA-424 CycloneDX SBOM Studio for Code Puppy & Tanukura Bento**
+**Standards-Governed Cryptographic Envelope Inspector, JWK/OpenSSH/X.509 Key Auditor, NIST FIPS &amp; W3C SRI Digest Engine, and ISO/IEC 5962 SPDX &amp; ECMA-424 CycloneDX SBOM Studio for Code Puppy &amp; Tanukura Bento**
+
+<p>
+  <a href="https://github.com/tanukura"><img src="https://img.shields.io/badge/Tanukura-Bento_v0.0.1-BA2F1D?style=flat" alt="Tanukura Bento v0.0.1" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-0EA5E9?style=flat" alt="License MIT" /></a>
+  <a href="DESIGN.md"><img src="https://img.shields.io/badge/Docs-DESIGN.md-10B981?style=flat" alt="Design Doc" /></a>
+  <img src="https://img.shields.io/badge/Engine-Zero_Ports_%2B_Zero_Daemons-06B6D4?style=flat" alt="Zero Ports + Zero Daemons" />
+  <img src="https://img.shields.io/badge/Standards-IETF_%C2%B7_NIST_%C2%B7_W3C_%C2%B7_ISO_%C2%B7_Ecma-8B5CF6?style=flat" alt="Standards Governed" />
+  <img src="https://img.shields.io/badge/Agentic-Code_Puppy_%2B_Pax_Plugin-F59E0B?style=flat" alt="Code Puppy + Pax Plugin" />
+</p>
+
+</div>
 
 `cipher-crest` gives AI coding agents and developers a pure in-process, zero-daemon, zero-secret-leak security inspection and SBOM auditing engine governed by formal IETF, ITU-T, NIST, W3C, ISO/IEC, and Ecma International specifications.
 
@@ -60,4 +75,4 @@ cipher-crest sbom . --format CYCLONEDX --output sbom.cdx.json --card sbom-audit.
 
 ## License
 
-Copyright (C) 2026 Tanukura. Released under the **GNU Affero General Public License v3.0 only (`AGPL-3.0-only`)**. See [`LICENSE`](LICENSE).
+Copyright (C) 2026 Tanukura. Released under the **MIT License (`MIT`)**. See [`LICENSE`](LICENSE).

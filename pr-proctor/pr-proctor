@@ -1,0 +1,6 @@
+#!/usr/bin/env python
+"""Standalone launcher: `python pr-proctor ...` matches `python -m pr_proctor ...` (Playbook 03 C-10)."""
+
+from pr_proctor.cli import app
+
+app()

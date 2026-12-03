@@ -369,12 +369,29 @@ def register_legacy_callbacks() -> bool:
             ("mesh", "狸 3D mesh, CAD & Gerber validator + 4-view orthographic studio"),
         ]
 
-    def _custom_command(command: str, name: str) -> str | None:
+    def _emit_info(text: str) -> None:
+        try:
+            from code_puppy import messaging
+
+            emit = getattr(messaging, "emit_info", None)
+            if callable(emit):
+                emit(text)
+                return
+        except Exception:
+            pass
+        print(text)
+
+    def _custom_command(command: str, name: str) -> bool | None:
         if name != "mesh":
             return None
-        tokens = shlex.split(command) if command.strip() else []
+        try:
+            tokens = shlex.split(command) if command.strip() else []
+        except ValueError as exc:
+            _emit_info(f"Invalid command quoting: {exc}")
+            return True
         rest = tokens[1:] if tokens and tokens[0].lstrip("/") == name else tokens
-        return handle_mesh_command(rest)
+        _emit_info(handle_mesh_command(rest))
+        return True
 
     register_callback("register_tools", _register_tools)
     register_callback("register_agent_tools", _register_agent_tools)

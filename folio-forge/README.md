@@ -1,4 +1,4 @@
-﻿<div align="center">
+<div align="center">
 
 <a href="https://github.com/tanukura">
   <img src="docs/assets/tanukura-bento-shield.svg" alt="Tanukura Bento Suite v0.0.1" width="328" />
@@ -12,9 +12,10 @@
 
 <p>
   <a href="https://github.com/tanukura"><img src="https://img.shields.io/badge/Tanukura-Bento_v0.0.1-BA2F1D?style=flat" alt="Tanukura Bento v0.0.1" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-0EA5E9?style=flat" alt="License MIT" /></a>
   <a href="DESIGN.md"><img src="https://img.shields.io/badge/Docs-DESIGN.md-10B981?style=flat" alt="Design Doc" /></a>
   <img src="https://img.shields.io/badge/Engine-Pure_Python_%2B_Pillow-06B6D4?style=flat" alt="Pure Python + Pillow" />
-  <img src="https://img.shields.io/badge/Standards-ISO_Â·_ECMA_Â·_OASIS_Â·_W3C_Â·_IETF-8B5CF6?style=flat" alt="Standards Governed" />
+  <img src="https://img.shields.io/badge/Standards-ISO_·_ECMA_·_OASIS_·_W3C_·_IETF-8B5CF6?style=flat" alt="Standards Governed" />
   <img src="https://img.shields.io/badge/Agentic-Code_Puppy_%2B_pydantic--ai-F59E0B?style=flat" alt="Code Puppy Plugin" />
 </p>
 
@@ -39,13 +40,13 @@ Every file validated, inspected, created, or converted by Folio Forge is checked
 
 | Format ID | Extensions | Creating / Maintaining Body | Governing Standards Enforced |
 | :--- | :--- | :--- | :--- |
-| **`PDF`** | `.pdf` | **Adobe Inc. &amp; ISO TC 171/SC 2** | **ISO 32000-2:2020 (PDF 2.0)** &amp; **ISO 19005 (PDF/A)** â€” `%PDF-1.x`/`%PDF-2.0` header, `/Type /Catalog`, `/Type /Pages`, `/Count`, `xref` cross-reference table, `%%EOF` trailer |
-| **`DOCX`** | `.docx` | **ECMA TC45 &amp; ISO/IEC JTC 1/SC 34** | **ISO/IEC 29500 / ECMA-376 Open Packaging Conventions WordprocessingML** â€” ZIP OPC container, `[Content_Types].xml`, `_rels/.rels`, `word/document.xml` W3C XML well-formedness &amp; namespace |
-| **`XLSX`** | `.xlsx` | **ECMA TC45 &amp; ISO/IEC JTC 1/SC 34** | **ISO/IEC 29500 / ECMA-376 SpreadsheetML** â€” ZIP OPC container, `[Content_Types].xml`, `xl/workbook.xml`, `xl/worksheets/sheet*.xml` |
-| **`PPTX`** | `.pptx` | **ECMA TC45 &amp; ISO/IEC JTC 1/SC 34** | **ISO/IEC 29500 / ECMA-376 PresentationML** â€” ZIP OPC container, `[Content_Types].xml`, `ppt/presentation.xml`, `ppt/slides/slide*.xml` |
-| **`ODT`** | `.odt` | **OASIS &amp; ISO/IEC JTC 1/SC 34** | **ISO/IEC 26300 / OASIS OpenDocument Text v1.3** â€” ZIP container, `mimetype` (`application/vnd.oasis.opendocument.text`), `META-INF/manifest.xml`, `content.xml` |
-| **`EPUB`** | `.epub` | **IDPF &amp; W3C Publishing WG** | **W3C EPUB 3.3 Recommendation** â€” ZIP OCF container, uncompressed first entry `mimetype` == `application/epub+zip`, `META-INF/container.xml`, package `.opf` |
-| **`MARKDOWN`** | `.md`, `.markdown` | **IETF &amp; CommonMark / GitHub** | **IETF RFC 7763 CommonMark / GitHub Flavored Markdown** â€” monotonic heading hierarchy, closed code fences, GFM table column count consistency, relative link integrity |
+| **`PDF`** | `.pdf` | **Adobe Inc. &amp; ISO TC 171/SC 2** | **ISO 32000-2:2020 (PDF 2.0)** &amp; **ISO 19005 (PDF/A)** — `%PDF-1.x`/`%PDF-2.0` header, `/Type /Catalog`, `/Type /Pages`, `/Count`, `xref` cross-reference table, `%%EOF` trailer |
+| **`DOCX`** | `.docx` | **ECMA TC45 &amp; ISO/IEC JTC 1/SC 34** | **ISO/IEC 29500 / ECMA-376 Open Packaging Conventions WordprocessingML** — ZIP OPC container, `[Content_Types].xml`, `_rels/.rels`, `word/document.xml` W3C XML well-formedness &amp; namespace |
+| **`XLSX`** | `.xlsx` | **ECMA TC45 &amp; ISO/IEC JTC 1/SC 34** | **ISO/IEC 29500 / ECMA-376 SpreadsheetML** — ZIP OPC container, `[Content_Types].xml`, `xl/workbook.xml`, `xl/worksheets/sheet*.xml` |
+| **`PPTX`** | `.pptx` | **ECMA TC45 &amp; ISO/IEC JTC 1/SC 34** | **ISO/IEC 29500 / ECMA-376 PresentationML** — ZIP OPC container, `[Content_Types].xml`, `ppt/presentation.xml`, `ppt/slides/slide*.xml` |
+| **`ODT`** | `.odt` | **OASIS &amp; ISO/IEC JTC 1/SC 34** | **ISO/IEC 26300 / OASIS OpenDocument Text v1.3** — ZIP container, `mimetype` (`application/vnd.oasis.opendocument.text`), `META-INF/manifest.xml`, `content.xml` |
+| **`EPUB`** | `.epub` | **IDPF &amp; W3C Publishing WG** | **W3C EPUB 3.3 Recommendation** — ZIP OCF container, uncompressed first entry `mimetype` == `application/epub+zip`, `META-INF/container.xml`, package `.opf` |
+| **`MARKDOWN`** | `.md`, `.markdown` | **IETF &amp; CommonMark / GitHub** | **IETF RFC 7763 CommonMark / GitHub Flavored Markdown** — monotonic heading hierarchy, closed code fences, GFM table column count consistency, relative link integrity |
 
 ---
 
@@ -92,3 +93,9 @@ folio-forge convert README.md README.docx
 # Run a cross-format clause-by-clause redline diff
 folio-forge diff v1.md v2.docx
 ```
+
+---
+
+## License
+
+Copyright (C) 2026 Tanukura. Released under the **MIT License (`MIT`)**. See [`LICENSE`](LICENSE).

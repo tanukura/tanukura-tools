@@ -1,0 +1,720 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>web-weaver · Tanukura Control Plane</title>
+  <link rel="stylesheet" href="/static/app.css" />
+</head>
+<body>
+  <div class="app-frame">
+    <!-- Left Sidebar: Brand + Client Ownership Tree -->
+    <aside class="sidebar-nav">
+      <div class="sidebar-brand">
+        <div class="logo-mark">WW</div>
+        <div class="brand-text">
+          <strong>web-weaver</strong>
+          <span id="orgMeta" class="muted">Control Plane</span>
+        </div>
+      </div>
+
+      <div class="sidebar-section">
+        <div class="sidebar-section-head">
+          <span>Workspace</span>
+        </div>
+        <nav class="nav-tabs" aria-label="Workspace Views">
+          <button type="button" class="nav-tab active" data-tab="overview">
+            <span>Sites &amp; Assets</span>
+            <span id="navAssetCount" class="nav-pill">0</span>
+          </button>
+          <button type="button" class="nav-tab" data-tab="endpoints">
+            <span>Nodes &amp; Topology</span>
+            <span id="navNodeCount" class="nav-pill">0</span>
+          </button>
+          <button type="button" class="nav-tab" data-tab="workflows">
+            <span>Workflows</span>
+            <span id="navWorkflowCount" class="nav-pill">2</span>
+          </button>
+          <button type="button" class="nav-tab" data-tab="credentials">
+            <span>Credentials &amp; AI Keys</span>
+            <span id="navCredCount" class="nav-pill">0</span>
+          </button>
+          <button type="button" class="nav-tab" data-tab="activity">
+            <span>Activity &amp; Console</span>
+            <span id="navDeployCount" class="nav-pill">0</span>
+          </button>
+        </nav>
+      </div>
+
+      <div class="sidebar-section">
+        <div class="sidebar-section-head">
+          <span>Clients &amp; Owners</span>
+          <button id="btnAddOwner" type="button" class="btn-link">+ Client</button>
+        </div>
+        <div id="ownerTree" class="owner-tree"></div>
+      </div>
+
+      <div class="sidebar-section sidebar-tree-section">
+        <div class="sidebar-section-head">
+          <span>Build Graphs</span>
+          <button id="btnNewBuildGraph" type="button" class="btn-link">+ New</button>
+        </div>
+        <div class="sidebar-build-meta">
+          <span id="buildGraphsScopeBadge" class="scope-pill" style="font-size:0.68rem;">All Clients</span>
+        </div>
+        <div id="buildGraphsList" class="build-graphs-sidebar"></div>
+        <div class="sidebar-graph-save">
+          <input id="activeGraphName" placeholder="Graph name…" aria-label="Build graph name" />
+          <div style="display:flex; gap:0.3rem;">
+            <select id="activeGraphOwner" aria-label="Build graph client"></select>
+            <button id="btnSaveBuildGraph" type="button" class="btn btn-secondary btn-sm" style="flex-shrink:0;">Save</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="sidebar-footer">
+        <span id="runtimeMeta" class="muted">Runtime: host</span>
+      </div>
+    </aside>
+
+    <!-- Main Content Column -->
+    <div class="main-col">
+      <!-- Unified Slim Top Header -->
+      <header class="topbar">
+        <div class="topbar-left">
+          <span id="scopeBreadcrumb" class="breadcrumb">All Clients</span>
+          <input id="quickSearch" class="search-input" type="search" placeholder="Filter assets, domains, or keys…" aria-label="Filter assets" />
+          <div class="segmented" role="group" aria-label="Site status filter">
+            <button type="button" class="seg-btn active" data-site-filter="all" id="siteFilterAll">All</button>
+            <button type="button" class="seg-btn" data-site-filter="up" id="siteFilterUp">Up</button>
+            <button type="button" class="seg-btn" data-site-filter="down" id="siteFilterDown">Down</button>
+          </div>
+          <div class="segmented" role="group" aria-label="Asset type filter">
+            <button type="button" class="seg-btn active" data-type-filter="all">All Types</button>
+            <button type="button" class="seg-btn" data-type-filter="web-site">Websites</button>
+            <button type="button" class="seg-btn" data-type-filter="tracked">Tracked Repos</button>
+          </div>
+        </div>
+        <div class="topbar-actions">
+          <div id="providerStatusStrip" class="chips"></div>
+          <span id="autoRefreshIndicator" class="muted">Auto: Off</span>
+          <button id="btnProbeNow" type="button" class="btn btn-ghost btn-sm">Re-check</button>
+          <button id="btnOpenRegister" type="button" class="btn btn-primary btn-sm">+ Register Asset</button>
+          <button id="btnRefresh" type="button" class="btn btn-ghost btn-sm">Refresh</button>
+          <button id="btnOpenSettings" type="button" class="btn btn-icon" title="Platform Settings" aria-label="Settings">
+            <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="3"></circle>
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+            </svg>
+          </button>
+        </div>
+      </header>
+
+      <!-- Main Workspace -->
+      <main class="workspace">
+        <!-- TAB 1: Overview / Sites & Assets -->
+        <section id="tabOverview" class="tab-panel active">
+          <div id="kpiGrid" class="kpi-grid"></div>
+          <div id="assetGrid" class="asset-grid"></div>
+        </section>
+
+        <!-- TAB 2: Full-Pane Node-Graph Builder Studio -->
+        <section id="tabEndpoints" class="tab-panel canvas-tab-panel" hidden>
+          <div class="panel canvas-studio-panel">
+            <div class="panel-head-inline" style="margin-bottom: 0.5rem;">
+              <div class="asset-actions">
+                <button id="btnCanvasTplMx" type="button" class="btn btn-ghost btn-sm">+ MX Proxy Stack</button>
+                <button id="btnCanvasTplWeb" type="button" class="btn btn-ghost btn-sm">+ Web CD Stack</button>
+                <button id="btnCanvasTplAi" type="button" class="btn btn-ghost btn-sm">+ Vault &amp; AI Stack</button>
+                <button id="btnCanvasLayout" type="button" class="btn btn-ghost btn-sm">Auto-Layout</button>
+                <button id="btnAddNode" type="button" class="btn btn-ghost btn-sm">+ Manual Node</button>
+              </div>
+              <div class="asset-actions">
+                <button id="btnCanvasDeleteSelected" type="button" class="btn btn-danger btn-sm" hidden>Delete Selected</button>
+                <button id="btnCanvasClear" type="button" class="btn btn-danger btn-sm">Clear Canvas</button>
+                <button id="btnCanvasBuild" type="button" class="btn btn-primary btn-sm">Build &amp; Sync Nodes</button>
+              </div>
+            </div>
+
+            <div class="canvas-studio">
+              <!-- Left Palette: Search + Collapsible Color-Coded Groups -->
+              <aside class="canvas-palette-col" aria-label="Node Palette">
+                <input id="paletteSearch" class="palette-search" type="search" placeholder="Search nodes…" aria-label="Search nodes" />
+                <div id="canvasPalette" class="canvas-palette"></div>
+              </aside>
+
+              <!-- Center: Full-Height (0,0)-Centered Pan/Zoom Canvas -->
+              <div id="nodeCanvasWrap" class="canvas-stage-wrap" tabindex="0">
+                <div id="canvasWorld" class="canvas-world">
+                  <div id="canvasOriginCrosshair" class="canvas-origin" title="Canvas Origin (0, 0)">
+                    <span>0, 0</span>
+                  </div>
+                  <svg id="canvasWireSvg" class="canvas-wire-svg"></svg>
+                  <div id="canvasNodesLayer" class="canvas-nodes-layer"></div>
+                </div>
+                <div id="canvasMarquee" class="canvas-marquee" hidden></div>
+                <div id="canvasHud" class="canvas-hud">0, 0</div>
+                <canvas id="canvasMinimap" class="canvas-minimap" width="184" height="124" hidden></canvas>
+                <div id="canvasZoomControls" class="canvas-zoom-controls" aria-label="Canvas zoom controls">
+                  <button id="btnZoomIn" type="button" class="zoom-btn" title="Zoom In">+</button>
+                  <button id="btnZoomReadout" type="button" class="zoom-readout" title="Reset Zoom to 100%">100%</button>
+                  <button id="btnCanvasCenter" type="button" class="zoom-btn" title="Reset View to (0, 0) &amp; 100%" aria-label="Reset View">
+                    <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path>
+                      <path d="M3 3v5h5"></path>
+                    </svg>
+                  </button>
+                  <button id="btnZoomOut" type="button" class="zoom-btn" title="Zoom Out">−</button>
+                </div>
+                <!-- Smart-Function Cascading Menu (appears on wire drop) -->
+                <div id="smartConnectPopover" class="smart-popover" hidden></div>
+              </div>
+
+              <!-- Right: Node Inspector & Live Discovery -->
+              <aside id="canvasInspector" class="canvas-inspector">
+                <div class="muted">Select a node card on the canvas (or pull a wire from <code>key-keep</code>) to run discovery &amp; configure it.</div>
+              </aside>
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB 3: Node-Based Automation Workflows -->
+        <section id="tabWorkflows" class="tab-panel" hidden>
+          <div class="section-banner">
+            <div>
+              <h2>Automation Workflows</h2>
+              <p class="muted">Node-driven provisioning, Cloudflare DNS orchestration, and live verification pipelines.</p>
+            </div>
+          </div>
+
+          <div id="workflowCatalogGrid" class="cred-grid" style="margin-top: 0;"></div>
+
+          <div class="panel" style="margin-top: 1rem;">
+            <div class="panel-head">
+              <div>
+                <h2>Inbound MX Edge Proxy Studio (TCP:25 → Mesh → Origin MTA)</h2>
+                <p class="muted">Zero-storage Nginx stream TCP proxy + Tailscale/WireGuard tunnel + HAProxy PROXY protocol + Grey-Cloud Cloudflare A/MX DNS.</p>
+              </div>
+              <div class="asset-actions">
+                <button id="btnMxVerify" type="button" class="btn btn-ghost btn-sm">Verify MX &amp; :25</button>
+                <button id="btnMxSaveNodes" type="button" class="btn btn-secondary btn-sm">Save Nodes</button>
+                <button id="btnMxApplyDns" type="button" class="btn btn-primary btn-sm">Sync Cloudflare DNS</button>
+              </div>
+            </div>
+
+            <form id="mxWorkflowForm" class="form-grid">
+              <label>Load Existing Edge Node (optional)
+                <select id="mxEdgeNodeSelect">
+                  <option value="">— New / Custom Edge Node —</option>
+                </select>
+              </label>
+              <label>Client / Owner
+                <input id="mxOwner" name="owner" list="ownerDatalist" value="Tanukura" />
+              </label>
+              <label>Root Domain (receiving mail)
+                <input id="mxDomain" name="domain_name" required placeholder="fablforge.com" />
+              </label>
+              <label>MX Subdomain Label
+                <input id="mxSubdomain" name="mx_subdomain" value="mx" placeholder="mx" />
+              </label>
+              <label>Edge Compute Provider
+                <select id="mxEdgeProvider" name="edge_provider">
+                  <option value="gcp_free_tier">gcp_free_tier (GCP Always Free e2-micro)</option>
+                  <option value="generic_vps">generic_vps (Any Linux VPS)</option>
+                </select>
+              </label>
+              <label>Edge Cloud Region (Free tier: us-west1, us-central1, us-east1)
+                <input id="mxEdgeRegion" name="edge_region" value="us-central1" />
+              </label>
+              <label>Overlay Mesh VPN
+                <select id="mxVpnProvider" name="vpn_provider">
+                  <option value="tailscale">tailscale (100.64.0.0/10)</option>
+                  <option value="wireguard">wireguard</option>
+                </select>
+              </label>
+              <label>Origin Overlay IPv4 (required)
+                <input id="mxOriginVpnIp" name="origin_vpn_ip" required placeholder="100.64.0.10" />
+              </label>
+              <label>Origin MTA Software
+                <select id="mxOriginMta" name="origin_mta_type">
+                  <option value="postfix">postfix (smtpd_upstream_proxy_protocol = haproxy)</option>
+                  <option value="stalwart">stalwart (proxy.trusted-networks)</option>
+                  <option value="generic_no_proxy_protocol">generic_no_proxy_protocol (disable PROXY header)</option>
+                </select>
+              </label>
+              <label>Edge Static Public IPv4 (optional until provisioned)
+                <input id="mxEdgePublicIp" name="edge_public_ip" placeholder="34.x.x.x" />
+              </label>
+              <label>GCP Project ID (optional)
+                <input id="mxGcpProject" name="gcp_project" placeholder="my-gcp-project" />
+              </label>
+              <label class="checkbox-inline" style="align-self:end; padding-bottom:0.45rem;">
+                <input id="mxProxyProtocol" name="enable_proxy_protocol" type="checkbox" checked />
+                Preserve Sender IP via HAProxy PROXY Protocol v1
+              </label>
+              <div class="full" style="display:flex; justify-content:space-between; align-items:center; gap:0.75rem; margin-top:0.35rem; flex-wrap:wrap;">
+                <label class="checkbox-inline">
+                  <input id="mxAllowPaidRegion" name="allow_paid_region" type="checkbox" />
+                  Allow non-free-tier GCP region
+                </label>
+                <button type="submit" class="btn btn-primary">Generate Plan &amp; Node Configs</button>
+              </div>
+            </form>
+
+            <div id="mxPlanOutput" hidden style="margin-top: 1rem;">
+              <div id="mxPipelineBanner" class="topology-banner"></div>
+              <div id="mxPreflightBadges" class="chips" style="margin: 0.65rem 0;"></div>
+              <div class="panel-head-inline" style="margin-top:0.5rem;">
+                <div class="segmented" role="group" aria-label="Generated artifacts">
+                  <button type="button" class="seg-btn active" data-mx-artifact="edge_nginx_stream_conf">Nginx Stream</button>
+                  <button type="button" class="seg-btn" data-mx-artifact="edge_bootstrap_script">Edge Bootstrap .sh</button>
+                  <button type="button" class="seg-btn" data-mx-artifact="edge_compute_commands">GCP gcloud CLI</button>
+                  <button type="button" class="seg-btn" data-mx-artifact="origin_mta_config">Origin MTA</button>
+                  <button type="button" class="seg-btn" data-mx-artifact="dns_and_verify">DNS &amp; Rollback</button>
+                </div>
+                <button id="btnCopyMxArtifact" type="button" class="btn btn-ghost btn-sm">Copy Snippet</button>
+              </div>
+              <pre id="mxArtifactCode" class="console-output"></pre>
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB 4: Credentials & AI Governance -->
+        <section id="tabCredentials" class="tab-panel" hidden>
+          <div class="section-banner">
+            <div>
+              <h2>Tenant &amp; Asset Credential Vault</h2>
+              <p id="vaultMeta" class="muted">Loading vault…</p>
+            </div>
+            <button id="btnNewKeyModal" type="button" class="btn btn-primary">+ Add Scoped Key</button>
+          </div>
+
+          <div class="panel">
+            <div class="panel-head-inline">
+              <div class="segmented" role="group" aria-label="Provider filter">
+                <button type="button" class="seg-btn active" data-cred-provider="all">All</button>
+                <button type="button" class="seg-btn" data-cred-provider="Cloudflare">Cloudflare</button>
+                <button type="button" class="seg-btn" data-cred-provider="Google Cloud">Google Cloud</button>
+                <button type="button" class="seg-btn" data-cred-provider="GitHub">GitHub</button>
+              </div>
+              <span id="credScopeBanner" class="scope-pill">Scope: All Tenants</span>
+            </div>
+            <div id="providerLinks" class="provider-links"></div>
+          </div>
+
+          <div id="credList" class="cred-grid"></div>
+        </section>
+
+        <!-- TAB 3: Activity & Console -->
+        <section id="tabActivity" class="tab-panel" hidden>
+          <div class="activity-grid">
+            <section class="panel">
+              <div class="panel-head">
+                <div>
+                  <h2 id="consoleTitle">Operation Output</h2>
+                  <p class="muted">Plans, dry-runs, live Cloudflare &amp; Cloud Run output</p>
+                </div>
+                <button id="btnClearConsole" type="button" class="btn btn-ghost btn-sm">Clear</button>
+              </div>
+              <pre id="consoleOutput" class="console-output">Ready.</pre>
+            </section>
+
+            <section class="panel">
+              <div class="panel-head">
+                <div>
+                  <h2>Recent Deployments</h2>
+                  <p class="muted">Non-secret pipeline audit log</p>
+                </div>
+              </div>
+              <div id="historyList" class="history-list"></div>
+            </section>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <!-- Settings Modal -->
+  <dialog id="settingsDialog" class="modal">
+    <form id="settingsForm" method="dialog" class="modal-card">
+      <div class="modal-head">
+        <h3>Platform Settings</h3>
+        <button type="button" id="btnCloseSettings" class="btn btn-ghost">✕</button>
+      </div>
+      <div class="form-grid">
+        <label>Appearance Theme
+          <select id="setTheme" name="theme">
+            <option value="dark">Dark (Developer Slate)</option>
+            <option value="light">Light (Crisp Zinc)</option>
+          </select>
+        </label>
+        <label>Auto-Refresh Interval
+          <select id="setRefresh" name="refresh_interval_sec">
+            <option value="0">Off (Manual)</option>
+            <option value="15">Every 15 seconds</option>
+            <option value="30">Every 30 seconds</option>
+            <option value="60">Every 60 seconds</option>
+            <option value="300">Every 5 minutes</option>
+          </select>
+        </label>
+        <label>Health Probe Timeout (seconds)
+          <input id="setTimeout" name="probe_timeout_sec" type="number" min="1" max="60" value="8" />
+        </label>
+        <label>Default Cloud Run Region
+          <input id="setRegion" name="default_region" value="us-central1" />
+        </label>
+        <label>Default Key Expiration (days)
+          <input id="setExpiryDays" name="default_expiry_days" type="number" min="0" max="3650" value="90" />
+        </label>
+        <label>Runtime Environment
+          <input id="setRuntimeInfo" readonly />
+        </label>
+      </div>
+      <div class="fieldset">
+        <div class="muted" id="settingsStorageInfo"></div>
+      </div>
+      <div class="modal-foot">
+        <span class="muted">Persisted in web-weaver state</span>
+        <div class="modal-buttons">
+          <button type="button" id="btnCancelSettings" class="btn btn-ghost">Cancel</button>
+          <button type="submit" class="btn btn-primary">Save Settings</button>
+        </div>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Add Client / Owner Modal -->
+  <dialog id="ownerDialog" class="modal">
+    <form id="ownerForm" method="dialog" class="modal-card">
+      <div class="modal-head">
+        <h3>Add Client / Business Owner</h3>
+        <button type="button" id="btnCloseOwner" class="btn btn-ghost">✕</button>
+      </div>
+      <div class="form-grid">
+        <label>Business / Client Name
+          <input name="name" required placeholder="Acme Studio" />
+        </label>
+        <label>Slug ID (optional)
+          <input name="id" pattern="[a-z0-9-]*" placeholder="acme-studio" />
+        </label>
+        <label class="full">Primary Domain (optional)
+          <input name="domain" placeholder="acmestudio.com" />
+        </label>
+      </div>
+      <div class="modal-foot">
+        <span class="muted">Creates an isolated client group in the left tree &amp; key vault</span>
+        <div class="modal-buttons">
+          <button type="button" id="btnCancelOwner" class="btn btn-ghost">Cancel</button>
+          <button type="submit" class="btn btn-primary">Add Client</button>
+        </div>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Register / Edit Asset Modal -->
+  <dialog id="registerDialog" class="modal">
+    <form id="registerForm" method="dialog" class="modal-card">
+      <div class="modal-head">
+        <h3 id="registerModalTitle">Register Website or Asset</h3>
+        <button type="button" id="btnCloseRegister" class="btn btn-ghost">✕</button>
+      </div>
+      <div class="form-grid">
+        <label>Asset ID (slug)
+          <input name="id" required pattern="[a-z0-9-]+" placeholder="tanukura-web" />
+        </label>
+        <label>Display Name
+          <input name="name" required placeholder="Tanukura Website" />
+        </label>
+        <label>Type
+          <select name="asset_type">
+            <option value="web-site">web-site</option>
+            <option value="product-platform">product-platform</option>
+            <option value="control-plane">control-plane</option>
+            <option value="platform-endpoint">platform-endpoint</option>
+            <option value="service">service</option>
+            <option value="library">library</option>
+          </select>
+        </label>
+        <label>Status
+          <select name="status">
+            <option value="active">active</option>
+            <option value="registered">registered</option>
+            <option value="planned">planned</option>
+            <option value="archived">archived</option>
+          </select>
+        </label>
+        <label>Client / Owner
+          <input name="owner" id="regOwnerInput" list="ownerDatalist" value="Tanukura" required />
+          <datalist id="ownerDatalist"></datalist>
+        </label>
+        <label>Role
+          <input name="role" value="company-site" required />
+        </label>
+        <label class="full">Git Repository URL
+          <input name="repo_url" required placeholder="https://github.com/savagenights/tanukura-web.git" />
+        </label>
+        <label>Default Branch
+          <input name="default_branch" value="main" required />
+        </label>
+        <label>Local Checkout Path
+          <input name="local_path" placeholder="F:/tanukura-web" />
+        </label>
+        <label class="full">Description
+          <input name="description" placeholder="Short description of this asset or site" />
+        </label>
+        <label>Required Credentials (comma-separated)
+          <input name="required_credentials" placeholder="CF_API_TOKEN, GOOGLE_API_KEY" />
+        </label>
+        <label>Tags (comma-separated)
+          <input name="tags" placeholder="website, cloud-run, cloudflare" />
+        </label>
+      </div>
+
+      <fieldset class="fieldset">
+        <legend>Cloud Run &amp; Cloudflare Deployment (leave Domain blank for tracked-only repos)</legend>
+        <div class="form-grid">
+          <label>Domain
+            <input name="domain" placeholder="tanukura.com" />
+          </label>
+          <label>Hosts (comma-separated)
+            <input name="hosts" placeholder="tanukura.com, www.tanukura.com" />
+          </label>
+          <label>Cloud Run Service
+            <input name="service" placeholder="tanukura-web" />
+          </label>
+          <label>Cloud Run Region
+            <input name="region" value="us-central1" />
+          </label>
+          <label>GCP Project (optional)
+            <input name="project" placeholder="my-gcp-project" />
+          </label>
+          <label>Origin Host (*.run.app)
+            <input name="origin_host" placeholder="service-123.us-central1.run.app" />
+          </label>
+          <label>Cloudflare Worker Name
+            <input name="worker_name" placeholder="tanukura-web" />
+          </label>
+          <label>Container Port
+            <input name="port" type="number" value="8080" min="1" max="65535" />
+          </label>
+          <label>SSL Mode
+            <select name="ssl_mode">
+              <option value="strict">strict</option>
+              <option value="full">full</option>
+              <option value="flexible">flexible</option>
+            </select>
+          </label>
+          <label class="checkbox-inline"><input type="checkbox" name="always_use_https" checked /> Always Use HTTPS</label>
+        </div>
+      </fieldset>
+
+      <div class="modal-foot">
+        <label class="checkbox-inline"><input type="checkbox" name="overwrite" /> Overwrite existing asset</label>
+        <div class="modal-buttons">
+          <button type="button" id="btnCancelRegister" class="btn btn-ghost">Cancel</button>
+          <button type="submit" class="btn btn-primary">Save Asset</button>
+        </div>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Formal Credential Fix / Add / Expiration / AI Governance Modal -->
+  <dialog id="credDialog" class="modal">
+    <form id="credForm" method="dialog" class="modal-card">
+      <div class="modal-head">
+        <h3 id="credModalTitle">Configure Credential &amp; AI Governance</h3>
+        <button type="button" id="btnCloseCred" class="btn btn-ghost">✕</button>
+      </div>
+      <p id="credModalHint" class="muted"></p>
+      <div id="credModalLinkRow" class="provider-links" style="margin-top:0.6rem;"></div>
+      <div class="form-grid" style="margin-top:0.65rem;">
+        <label id="credPresetWrap">Provider Key Type
+          <select id="credModalBaseSelect">
+            <option value="CF_API_TOKEN">CF_API_TOKEN (Cloudflare)</option>
+            <option value="GOOGLE_API_KEY">GOOGLE_API_KEY (Google Cloud)</option>
+            <option value="GITHUB_TOKEN">GITHUB_TOKEN (GitHub)</option>
+            <option value="ANTHROPIC_API_KEY">ANTHROPIC_API_KEY (Anthropic Claude)</option>
+            <option value="OPENAI_API_KEY">OPENAI_API_KEY (OpenAI ChatGPT)</option>
+            <option value="XAI_API_KEY">XAI_API_KEY (xAI Grok)</option>
+            <option value="LOCAL_LLM_API_KEY">LOCAL_LLM_API_KEY (Local LLM)</option>
+            <option value="CUSTOM">Custom Key Name…</option>
+          </select>
+        </label>
+        <label>Credential Key Name
+          <input id="credModalKey" name="key" required />
+        </label>
+        <label class="full">Secret Value <span id="credSecretReqLabel" class="muted"></span>
+          <input id="credModalValue" name="value" type="password" placeholder="Paste new API key / token" autocomplete="new-password" />
+        </label>
+        <label>Isolation Scope
+          <select id="credModalScope" name="scope_type">
+            <option value="asset">Asset-Scoped (Single Project Lock)</option>
+            <option value="owner">Client-Scoped (Owner Lock)</option>
+            <option value="global">Global (Shared)</option>
+          </select>
+        </label>
+        <label>Bound Client / Owner
+          <select id="credModalOwner" name="owner_id"></select>
+        </label>
+        <label>Bound Asset
+          <select id="credModalAsset" name="asset_id"></select>
+        </label>
+        <label>Expiration Interval
+          <select id="credModalInterval" name="rotation_interval_days">
+            <option value="">Keep current / custom date</option>
+            <option value="30">30 days</option>
+            <option value="60">60 days</option>
+            <option value="90">90 days</option>
+            <option value="180">180 days</option>
+            <option value="365">365 days (1 year)</option>
+            <option value="clear">Clear expiration</option>
+          </select>
+        </label>
+        <label>Exact Expiration Date
+          <input id="credModalExpiresAt" name="expires_at" type="date" />
+        </label>
+        <label>AI Access Ceiling
+          <select id="credModalAiAccess" name="ai_access">
+            <option value="deny">Deny AI (Human-Only)</option>
+            <option value="read_only">Read-Only (verify / status)</option>
+            <option value="plan_and_dry_run">Plan &amp; Dry-Run Only</option>
+            <option value="deploy_with_approval">Deploy with Human Approval</option>
+            <option value="autonomous">Autonomous (Allowed Actions)</option>
+          </select>
+        </label>
+      </div>
+
+      <fieldset class="fieldset">
+        <legend>Rotation &amp; AI Governance Contract</legend>
+        <div class="form-grid">
+          <label class="checkbox-inline">
+            <input id="credModalAutoRotate" name="auto_rotate" type="checkbox" />
+            Enable Auto-Rotate policy when expiring
+          </label>
+          <label class="checkbox-inline">
+            <input id="credModalHumanApproval" name="require_human_approval" type="checkbox" checked />
+            Require human approval for mutations
+          </label>
+          <label class="checkbox-inline">
+            <input id="credModalCrossTenant" name="cross_tenant_allowed" type="checkbox" />
+            Allow cross-client access (not recommended)
+          </label>
+          <label>Allowed AI Actions (comma-separated)
+            <input id="credModalActions" name="allowed_actions" value="verify, status, plan, dry_run" />
+          </label>
+        </div>
+      </fieldset>
+
+      <div class="modal-foot">
+        <span id="credModalCurrentStatus" class="muted"></span>
+        <div class="modal-buttons">
+          <button type="button" id="btnCancelCred" class="btn btn-ghost">Cancel</button>
+          <button type="submit" class="btn btn-primary">Save &amp; Verify</button>
+        </div>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Add / Edit Node Modal -->
+  <dialog id="nodeDialog" class="modal">
+    <form id="nodeForm" method="dialog" class="modal-card">
+      <div class="modal-head">
+        <h3 id="nodeModalTitle">Register Infrastructure Node</h3>
+        <button type="button" id="btnCloseNode" class="btn btn-ghost">✕</button>
+      </div>
+      <div class="form-grid">
+        <label>Node ID (slug)
+          <input name="id" required pattern="[a-z0-9-]+" placeholder="edge-mx-fablforge-com" />
+        </label>
+        <label>Display Name
+          <input name="name" required placeholder="Edge MX Proxy · mx.fablforge.com" />
+        </label>
+        <label>Node Group (Tier)
+          <select name="group">
+            <option value="edge">edge (Public Ingress / Proxy)</option>
+            <option value="origin">origin (Origin MTA / Host)</option>
+            <option value="mesh">mesh (Overlay Relay)</option>
+            <option value="platform">platform (Cloud Run / Worker)</option>
+          </select>
+        </label>
+        <label>Role
+          <input name="role" value="mx-proxy" required placeholder="mx-proxy / origin-mta" />
+        </label>
+        <label>Client / Owner
+          <input name="owner" list="ownerDatalist" value="Tanukura" required />
+        </label>
+        <label>Provider
+          <select name="provider">
+            <option value="gcp_free_tier">gcp_free_tier (e2-micro)</option>
+            <option value="gcp">gcp</option>
+            <option value="generic_vps">generic_vps</option>
+            <option value="on_prem">on_prem</option>
+            <option value="cloudflare">cloudflare</option>
+          </select>
+        </label>
+        <label>Region
+          <input name="region" value="us-central1" placeholder="us-central1" />
+        </label>
+        <label>Status
+          <select name="status">
+            <option value="planned">planned</option>
+            <option value="active">active</option>
+            <option value="provisioned">provisioned</option>
+            <option value="degraded">degraded</option>
+            <option value="archived">archived</option>
+          </select>
+        </label>
+        <label>Public IPv4 (Edge)
+          <input name="public_ipv4" placeholder="34.x.x.x" />
+        </label>
+        <label>Overlay Mesh VPN
+          <select name="vpn_provider">
+            <option value="tailscale">tailscale</option>
+            <option value="wireguard">wireguard</option>
+            <option value="none">none</option>
+          </select>
+        </label>
+        <label>Overlay IPv4 (Tailscale / WG)
+          <input name="overlay_ip" placeholder="100.64.0.10" />
+        </label>
+        <label>Upstream Node ID (Edge → Origin)
+          <input name="upstream_node_id" placeholder="origin-mta-fablforge-com" />
+        </label>
+        <label>Domain (optional)
+          <input name="domain" placeholder="fablforge.com" />
+        </label>
+        <label>MX Subdomain (optional)
+          <input name="mx_subdomain" placeholder="mx" />
+        </label>
+        <label>MTA Type (if mail node)
+          <select name="mta_type">
+            <option value="">— None —</option>
+            <option value="postfix">postfix</option>
+            <option value="stalwart">stalwart</option>
+            <option value="generic_no_proxy_protocol">generic_no_proxy_protocol</option>
+          </select>
+        </label>
+        <label>Listen Ports (comma-separated)
+          <input name="listen_ports" value="25" />
+        </label>
+        <label class="full">Description
+          <input name="description" placeholder="Layer-4 TCP:25 passthrough proxy or origin mail server" />
+        </label>
+        <label class="checkbox-inline full">
+          <input type="checkbox" name="proxy_protocol" checked />
+          Enable HAProxy PROXY Protocol v1
+        </label>
+      </div>
+      <div class="modal-foot">
+        <label class="checkbox-inline"><input type="checkbox" name="overwrite" /> Overwrite existing node</label>
+        <div class="modal-buttons">
+          <button type="button" id="btnCancelNode" class="btn btn-ghost">Cancel</button>
+          <button type="submit" class="btn btn-primary">Save Node</button>
+        </div>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

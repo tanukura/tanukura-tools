@@ -11,7 +11,12 @@ from rich.console import Console
 from rich.table import Table
 
 from schema_smith.code_puppy_plugin import install_into_code_puppy, tool_schema_standards_info
-from schema_smith.engine import analyze_sql_query_plan, diff_schemas, translate_schema
+from schema_smith.engine import (
+    analyze_sql_query_plan,
+    compute_schema_digest,
+    diff_schemas,
+    translate_schema,
+)
 from schema_smith.standards import SCHEMA_STANDARDS_REGISTRY, validate_schema
 from schema_smith.visual_feedback import render_schema_er_diagram
 
@@ -31,7 +36,7 @@ def cmd_standards(
     ] = None,
     as_json: Annotated[bool, typer.Option("--json", help="Emit JSON output.")] = False,
 ) -> None:
-    """Inspect the 7 governing schema standards and normative rules."""
+    """Inspect the 8 governing schema standards and normative rules."""
     if as_json or format_id:
         info = tool_schema_standards_info(format_id)
         console.print_json(json.dumps(info))
@@ -73,7 +78,7 @@ def cmd_translate(
     source: Annotated[str, typer.Argument(help="Path to input schema file or raw schema text.")],
     target_format: Annotated[
         str,
-        typer.Argument(help="Target format (PYDANTIC, JSON_SCHEMA, OPENAPI, SQL_DDL, PROTOBUF, TYPESCRIPT, CSV)."),
+        typer.Argument(help="Target format (PYDANTIC, JSON_SCHEMA, OPENAPI, SQL_DDL, PROTOBUF, TYPESCRIPT, CSV, WIT)."),
     ],
     source_format: Annotated[str | None, typer.Option("--from", "-f", help="Explicit source format ID.")] = None,
     output: Annotated[Path | None, typer.Option("--output", "-o", help="Destination file path.")] = None,
@@ -103,10 +108,26 @@ def cmd_diff(
     new_format: Annotated[
         str | None, typer.Option("--new-format", help="Explicit format for updated schema.")
     ] = None,
+    strict_semver: Annotated[
+        bool,
+        typer.Option("--strict-semver", help="Exit with non-zero code (1) if breaking changes are detected."),
+    ] = False,
 ) -> None:
     """Detect breaking vs non-breaking changes and drift across any two schema formats."""
     report = diff_schemas(old_source, new_source, old_format=old_format, new_format=new_format)
     console.print_json(report.model_dump_json(indent=2))
+    if strict_semver and not report.compatible:
+        raise typer.Exit(code=1)
+
+
+@app.command("digest")
+def cmd_digest(
+    source: Annotated[str, typer.Argument(help="Path to schema file or raw schema text.")],
+    format_id: Annotated[str | None, typer.Option("--format", "-f", help="Explicit format ID.")] = None,
+) -> None:
+    """Compute deterministic canonical SHA-256 digests for capability handshake verification."""
+    res = compute_schema_digest(source, format_id=format_id)
+    console.print_json(json.dumps(res, indent=2))
 
 
 @app.command("query-plan")

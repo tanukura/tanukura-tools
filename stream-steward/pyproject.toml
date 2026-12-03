@@ -1,0 +1,60 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "stream-steward"
+version = "0.0.1"
+description = "Upstream drift analyzer and wrapper sync pipeliner — Tanukura Bento Suite."
+readme = "README.md"
+license = { text = "MIT" }
+authors = [{ name = "Tanukura" }]
+requires-python = ">=3.12"
+dependencies = [
+    "cryptography>=42.0",
+    "fastapi>=0.115.0",
+    "httpx>=0.27.0",
+    "pydantic>=2.10",
+    "pyyaml>=6.0.2",
+    "rich>=13.9.0",
+    "tanukura-bento-suite",
+    "typer>=0.12.0",
+    "uvicorn>=0.32.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "import-linter>=2.0",
+    "pytest>=8.3.0",
+    "ruff>=0.8.0",
+]
+
+[project.scripts]
+stream-steward = "stream_steward.cli:app"
+
+[tool.uv.sources]
+tanukura-bento-suite = { path = "../../tanukura-bento-suite", editable = true }
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/stream_steward"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+ignore = ["E501"]
+
+[tool.importlinter]
+root_packages = ["stream_steward"]
+
+[[tool.importlinter.contracts]]
+name = "Flagship cartridges never import a sibling cartridge"
+type = "forbidden"
+source_modules = ["stream_steward"]
+forbidden_modules = ["model_mapper", "pr_proctor"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "--basetemp=.pytest_tmp"

@@ -40,8 +40,8 @@ def test_cartridge_resolution_and_token_budget(tmp_path: Path) -> None:
     cfg = load_config(puppy_home)
     summary_default = get_suite_token_summary(cfg, puppy_home)
     assert summary_default["active_cartridges"] == 2
-    assert summary_default["total_cartridges"] == 8
-    assert summary_default["total_tools"] == 56
+    assert summary_default["total_cartridges"] == 9
+    assert summary_default["total_tools"] == 62
     assert summary_default["active_tools"] == 16
     assert summary_default["saved_tokens"] > 0
 
@@ -58,11 +58,11 @@ def test_cartridge_resolution_and_token_budget(tmp_path: Path) -> None:
     assert summary_min["active_cartridges"] == 2
     assert summary_min["active_tools"] == 14
 
-    # Apply full preset -> all 8 cartridges (56 tools)
+    # Apply full preset -> all 9 cartridges (62 tools)
     apply_loadout_preset("full", puppy_home=puppy_home, reload_agent=False)
     summary_full = get_suite_token_summary(puppy_home=puppy_home)
-    assert summary_full["active_cartridges"] == 8
-    assert summary_full["active_tools"] == 56
+    assert summary_full["active_cartridges"] == 9
+    assert summary_full["active_tools"] == 62
 
 
 def test_completer_stages_across_tanukura_t_and_kanji_aliases(tmp_path: Path) -> None:
@@ -145,7 +145,10 @@ def test_install_cleans_legacy_bridges_and_syncs_uc_flags(tmp_path: Path) -> Non
     (legacy_cc / "register_callbacks.py").write_text("# old", encoding="utf-8")
     (legacy_ll / "register_callbacks.py").write_text("# old", encoding="utf-8")
 
-    res = install_into_code_puppy(puppy_home=puppy_home, sync_uc=True, clean_legacy_bridges=True)
+    # Pin the legacy (0.0.x) ABI so the test does not depend on host `pup` / Pax detection.
+    res = install_into_code_puppy(
+        puppy_home=puppy_home, sync_uc=True, clean_legacy_bridges=True, target_version="0.0.x"
+    )
     assert res["installed"] is True
     assert not legacy_cc.exists()
     assert not legacy_ll.exists()
@@ -164,7 +167,7 @@ def test_install_cleans_legacy_bridges_and_syncs_uc_flags(tmp_path: Path) -> Non
 
 
 def test_legacy_custom_help_has_no_leading_slashes(monkeypatch: object) -> None:
-    """Verify none of the 8 packages' standalone `_custom_help` tuples start with `/` or contain `<`."""
+    """Verify none of the 9 packages' standalone `_custom_help` tuples start with `/` or contain `<`."""
     import sys
     from types import ModuleType
 
@@ -187,7 +190,7 @@ def test_legacy_custom_help_has_no_leading_slashes(monkeypatch: object) -> None:
         mod = load_cartridge_plugin_module(spec)
         assert mod.register_legacy_callbacks() is True
 
-    assert len(captured_help) == 9
+    assert len(captured_help) == 10  # chroma-canon registers both /svg and /image
     for cmd_name, desc in captured_help:
         assert not cmd_name.startswith("/"), f"Leading slash in {cmd_name!r}"
         assert "<" not in cmd_name, f"Usage token in {cmd_name!r}"
@@ -226,8 +229,12 @@ def test_tui_preview_and_flow_if_termflow_installed(tmp_path: Path) -> None:
     assert updated_cfg["enabled_cartridges"]["chroma-canon"] is False
 
 
-def test_bento_header_box_exact_cell_alignment_and_health_colors(tmp_path: Path) -> None:
+def test_bento_header_box_exact_cell_alignment_and_health_colors(
+    tmp_path: Path, monkeypatch: object
+) -> None:
     """Enforce exact visual cell alignment on all Bento header boxes & green/yellow/red/grey health dots."""
+    # Pin the legacy (0.0.x) ABI: health dots must track Universal Constructor sync state regardless of host `pup`.
+    monkeypatch.setenv("TANUKURA_CODE_PUPPY_TARGET", "0.0.x")  # type: ignore[attr-defined]
     from tanukura_hub import catalog
     from tanukura_hub.bento_ui import (
         ICON_BLUE,
@@ -357,5 +364,198 @@ def test_fixed_column_footer_x_positions_and_novel_nomenclature_marquee() -> Non
     assert f"{fg_hex(SLOT_DISABLED)}Space toggle" in web_bar
     assert f"{fg_hex(SLOT_DISABLED)}Esc back" in web_bar
     assert f"{fg_hex(TANUKURA_CREAM)}" in web_bar
+
+
+def test_wa04_no_competing_code_puppy_plugin_entry_points() -> None:
+    """WA-04: Neither tanukura-hub nor any of the 9 cartridges declare `code_puppy.plugins` entry points."""
+    import tomllib
+
+    tools_root = Path(__file__).resolve().parents[2]
+    package_dirs = ["tanukura-hub", *(spec.id for spec in CARTRIDGES)]
+    assert len(package_dirs) == 10  # hub + 9 cartridges
+
+    for pkg in package_dirs:
+        pyproject_path = tools_root / pkg / "pyproject.toml"
+        assert pyproject_path.is_file(), f"Missing {pyproject_path}"
+        data = tomllib.loads(pyproject_path.read_text(encoding="utf-8"))
+        entry_points = data.get("project", {}).get("entry-points", {})
+        assert "code_puppy.plugins" not in entry_points, (
+            f"{pyproject_path} must not declare competing code_puppy.plugins entry points"
+        )
+
+
+def test_wa07_tanukura_tools_dependency_pins() -> None:
+    """WA-07: All 9 tanukura-tools packages pin `pydantic>=2.10` and 8 cartridges pin `pydantic-ai-slim>=2.69.0`."""
+    import re
+    import tomllib
+
+    tools_root = Path(__file__).resolve().parents[2]
+    package_dirs = ["tanukura-hub", *(spec.id for spec in CARTRIDGES)]
+
+    def _parse_min_version(dep: str) -> tuple[int, ...]:
+        match = re.search(r">=\s*(\d+(?:\.\d+)*)", dep)
+        assert match is not None, f"Expected >= pin in {dep!r}"
+        return tuple(int(part) for part in match.group(1).split("."))
+
+    for pkg in package_dirs:
+        pyproject_path = tools_root / pkg / "pyproject.toml"
+        data = tomllib.loads(pyproject_path.read_text(encoding="utf-8"))
+        deps = data.get("project", {}).get("dependencies", [])
+        pydantic_deps = [d for d in deps if re.match(r"^pydantic(?:\b|\[|[><=!~])", d)]
+        assert len(pydantic_deps) == 1, f"Expected single pydantic pin in {pyproject_path}, got {pydantic_deps}"
+        assert _parse_min_version(pydantic_deps[0]) >= (2, 10), (
+            f"{pyproject_path} must pin pydantic>=2.10, got {pydantic_deps[0]!r}"
+        )
+
+        if pkg != "tanukura-hub":
+            agent_deps = data.get("project", {}).get("optional-dependencies", {}).get("agent", [])
+            slim_deps = [d for d in agent_deps if d.startswith("pydantic-ai-slim")]
+            assert len(slim_deps) == 1, f"Expected pydantic-ai-slim pin in {pyproject_path}, got {slim_deps}"
+            assert _parse_min_version(slim_deps[0]) >= (2, 69, 0), (
+                f"{pyproject_path} must pin pydantic-ai-slim>=2.69.0, got {slim_deps[0]!r}"
+            )
+
+
+def test_wa06_cartridge_custom_command_emits_info_and_returns_true(
+    monkeypatch: object,
+    capsys: object,
+) -> None:
+    """WA-06 Bug 5: Every cartridge `_custom_command` emits via `emit_info` (with `print` fallback) and returns True."""
+    import sys
+    from types import ModuleType
+
+    from tanukura_hub.catalog import load_cartridge_plugin_module
+
+    command_map: dict[str, tuple[str, str]] = {
+        "axiom-arbiter": ("axiom", "handle_axiom_command"),
+        "chroma-canon": ("svg", "handle_svg_command"),
+        "cipher-crest": ("cipher", "handle_cipher_command"),
+        "folio-forge": ("folio", "handle_folio_command"),
+        "layout-lens": ("layout", "handle_layout_command"),
+        "mesh-marshal": ("mesh", "handle_mesh_command"),
+        "schema-smith": ("schema", "handle_schema_command"),
+        "sonic-synthesis": ("audio", "handle_audio_command"),
+        "vm-vanguard": ("vm", "handle_vm_command"),
+    }
+
+    for spec in CARTRIDGES:
+        cmd_name, handler_name = command_map[spec.id]
+        mod = load_cartridge_plugin_module(spec)
+
+        # 1. `handle_*_command` continues returning `str` for unit tests and Pax Command(handler=...)
+        handler_fn = getattr(mod, handler_name)
+        direct_out = handler_fn([])
+        assert isinstance(direct_out, str) and len(direct_out) > 0
+
+        # 2. Register callbacks with fake `code_puppy.messaging.emit_info`
+        captured_callbacks: dict[str, object] = {}
+        emitted: list[str] = []
+
+        fake_cp = ModuleType("code_puppy")
+        fake_cb = ModuleType("code_puppy.callbacks")
+        fake_msg = ModuleType("code_puppy.messaging")
+
+        def _reg_cb(hook: str, fn: object, *, store: dict[str, object] = captured_callbacks) -> None:
+            store[hook] = fn
+
+        def _emit_info(text: str, *, sink: list[str] = emitted) -> None:
+            sink.append(text)
+
+        fake_cb.register_callback = _reg_cb  # type: ignore[attr-defined]
+        fake_msg.emit_info = _emit_info  # type: ignore[attr-defined]
+        fake_cp.callbacks = fake_cb  # type: ignore[attr-defined]
+        fake_cp.messaging = fake_msg  # type: ignore[attr-defined]
+
+        monkeypatch.setitem(sys.modules, "code_puppy", fake_cp)  # type: ignore[attr-defined]
+        monkeypatch.setitem(sys.modules, "code_puppy.callbacks", fake_cb)  # type: ignore[attr-defined]
+        monkeypatch.setitem(sys.modules, "code_puppy.messaging", fake_msg)  # type: ignore[attr-defined]
+
+        assert mod.register_legacy_callbacks() is True
+        custom_cmd = captured_callbacks["custom_command"]
+        assert callable(custom_cmd)
+
+        # Matching command emits via emit_info and strictly returns True (never str!)
+        test_cmds = [cmd_name, "image"] if spec.id == "chroma-canon" else [cmd_name]
+        for trigger in test_cmds:
+            emitted.clear()
+            res = custom_cmd(f"/{trigger}", trigger)
+            assert res is True, f"{spec.id} /{trigger} returned {res!r} instead of True"
+            assert len(emitted) == 1 and isinstance(emitted[0], str) and len(emitted[0]) > 0
+
+        # Unrelated command returns None
+        assert custom_cmd("/unrelated", "unrelated") is None
+
+        # 3. Fallback to print() when emit_info is unavailable
+        delattr(fake_msg, "emit_info")
+        capsys.readouterr()  # type: ignore[attr-defined]
+        res_fallback = custom_cmd(f"/{cmd_name}", cmd_name)
+        assert res_fallback is True
+        stdout = capsys.readouterr().out  # type: ignore[attr-defined]
+        assert len(stdout.strip()) > 0
+
+
+def test_wa06_cartridge_custom_command_unclosed_quote_and_pre_name_guard(
+    monkeypatch: object,
+) -> None:
+    """WA-06: Unclosed quotes must not crash matching or unrelated commands across all 9 cartridges."""
+    import sys
+    from types import ModuleType
+
+    from tanukura_hub.catalog import load_cartridge_plugin_module
+
+    command_map: dict[str, tuple[str, ...]] = {
+        "axiom-arbiter": ("axiom",),
+        "chroma-canon": ("svg", "image"),
+        "cipher-crest": ("cipher",),
+        "folio-forge": ("folio",),
+        "layout-lens": ("layout",),
+        "mesh-marshal": ("mesh",),
+        "schema-smith": ("schema",),
+        "sonic-synthesis": ("audio",),
+        "vm-vanguard": ("vm",),
+    }
+
+    for spec in CARTRIDGES:
+        mod = load_cartridge_plugin_module(spec)
+        captured_callbacks: dict[str, object] = {}
+        emitted: list[str] = []
+
+        fake_cp = ModuleType("code_puppy")
+        fake_cb = ModuleType("code_puppy.callbacks")
+        fake_msg = ModuleType("code_puppy.messaging")
+
+        def _reg_cb(hook: str, fn: object, *, store: dict[str, object] = captured_callbacks) -> None:
+            store[hook] = fn
+
+        def _emit_info(text: str, *, sink: list[str] = emitted) -> None:
+            sink.append(text)
+
+        fake_cb.register_callback = _reg_cb  # type: ignore[attr-defined]
+        fake_msg.emit_info = _emit_info  # type: ignore[attr-defined]
+        fake_cp.callbacks = fake_cb  # type: ignore[attr-defined]
+        fake_cp.messaging = fake_msg  # type: ignore[attr-defined]
+
+        monkeypatch.setitem(sys.modules, "code_puppy", fake_cp)  # type: ignore[attr-defined]
+        monkeypatch.setitem(sys.modules, "code_puppy.callbacks", fake_cb)  # type: ignore[attr-defined]
+        monkeypatch.setitem(sys.modules, "code_puppy.messaging", fake_msg)  # type: ignore[attr-defined]
+
+        assert mod.register_legacy_callbacks() is True
+        custom_cmd = captured_callbacks["custom_command"]
+        assert callable(custom_cmd)
+
+        # Unrelated command with unclosed quotes must return None without touching shlex.split
+        emitted.clear()
+        assert custom_cmd('/unrelated "unclosed', "unrelated") is None
+        assert emitted == []
+
+        # Matching command with unclosed quotes emits clear notice and returns True
+        for trigger in command_map[spec.id]:
+            emitted.clear()
+            res = custom_cmd(f'/{trigger} "unclosed', trigger)
+            assert res is True, f"{spec.id} /{trigger} with unclosed quote returned {res!r}"
+            assert len(emitted) == 1
+            assert "Invalid command quoting" in emitted[0]
+
+
 
 

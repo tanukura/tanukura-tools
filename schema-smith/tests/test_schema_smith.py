@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib.util
 import io
 import json
+import sqlite3
 from pathlib import Path
 
 from PIL import Image
@@ -13,6 +14,7 @@ from typer.testing import CliRunner
 from schema_smith import (
     SCHEMA_STANDARDS_REGISTRY,
     analyze_sql_query_plan,
+    compute_schema_digest,
     detect_schema_format,
     diff_schemas,
     get_standard_spec,
@@ -122,8 +124,8 @@ SAMPLE_CSV = """id,email,score,is_active
 """
 
 
-def test_standards_registry_covers_all_7_specifications() -> None:
-    expected = {"JSON_SCHEMA", "OPENAPI", "PYDANTIC", "SQL_DDL", "PROTOBUF", "TYPESCRIPT", "CSV"}
+def test_standards_registry_covers_all_8_specifications() -> None:
+    expected = {"JSON_SCHEMA", "OPENAPI", "PYDANTIC", "SQL_DDL", "PROTOBUF", "TYPESCRIPT", "CSV", "WIT"}
     assert set(SCHEMA_STANDARDS_REGISTRY.keys()) == expected
     for fmt_id in expected:
         spec = get_standard_spec(fmt_id)
@@ -137,6 +139,7 @@ def test_standards_registry_covers_all_7_specifications() -> None:
     assert get_standard_spec("proto3").format_id == "PROTOBUF"
     assert get_standard_spec("zod").format_id == "TYPESCRIPT"
     assert get_standard_spec("sqlite").format_id == "SQL_DDL"
+    assert get_standard_spec("wasm_wit").format_id == "WIT"
 
 
 def test_validate_all_7_formats_valid_and_invalid() -> None:
@@ -537,3 +540,215 @@ def test_cli_commands(tmp_path: Path) -> None:
 
     assert detect_schema_format(sql_file) == "SQL_DDL"
     assert len(parse_schema(sql_file).entities) == 2
+
+
+def test_wit_validation_translation_digest_and_strict_semver(tmp_path: Path) -> None:
+    sample_wit = """
+package tanukura:vault@0.1.0;
+
+interface vault-types {
+  record verify-request {
+    artifact-uri: string,
+    expected-sha256: string,
+    max-bytes: option<u64>,
+  }
+}
+"""
+    assert detect_schema_format(sample_wit) == "WIT"
+    rep_wit = validate_schema(sample_wit)
+    assert rep_wit.format_id == "WIT"
+    assert rep_wit.valid is True
+    assert rep_wit.entities == ["verify-request"]
+
+    bad_wit = """
+package BadPkg;
+interface BadName {
+  record BadRec {
+    BadField: unknown_type,
+    BadField: string,
+  }
+}
+"""
+    rep_bad = validate_schema(bad_wit, format_id="WIT")
+    assert rep_bad.valid is False
+    codes = {f.code for f in rep_bad.findings}
+    assert "WIT_INVALID_PACKAGE_SYNTAX" in codes
+    assert "WIT_INVALID_IDENTIFIER" in codes
+    assert "WIT_DUPLICATE_FIELD" in codes
+    assert "WIT_INVALID_TYPE" in codes
+
+    # JSON_SCHEMA -> WIT -> PROTOBUF / TYPESCRIPT / SQL_DDL roundtrip
+    js_in = json.dumps(
+        {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "title": "VaultRequest",
+            "type": "object",
+            "properties": {
+                "id": {"type": "string"},
+                "expected_sha256": {"type": "string"},
+                "retries": {"type": "integer"},
+            },
+            "required": ["id", "expected_sha256"],
+            "additionalProperties": False,
+        }
+    )
+    wit_res = translate_schema(js_in, "WIT", output_path=tmp_path / "vault.wit")
+    assert wit_res["target_format"] == "WIT"
+    assert validate_schema(wit_res["output"], format_id="WIT").valid is True
+
+    for tgt in ("PROTOBUF", "TYPESCRIPT", "SQL_DDL", "JSON_SCHEMA"):
+        out = translate_schema(tmp_path / "vault.wit", tgt)
+        assert validate_schema(out["output"], format_id=tgt).valid is True
+
+    # Digest determinism (formatted vs compact JSON produce identical canonical SHA-256)
+    d1 = compute_schema_digest(js_in)
+    d2 = compute_schema_digest(json.dumps(json.loads(js_in)))
+    assert d1["schema_sha256"] == d2["schema_sha256"]
+    assert d1["ir_sha256"] == d2["ir_sha256"]
+    assert len(d1["schema_sha256"]) == 64
+
+    r_dig = runner.invoke(app, ["digest", str(tmp_path / "vault.wit")])
+    assert r_dig.exit_code == 0
+    assert d1["ir_sha256"] != ""
+
+    # --strict-semver exits 1 on breaking diff, 0 on compatible diff
+    f_old = tmp_path / "old.json"
+    f_new_ok = tmp_path / "new_ok.json"
+    f_new_bad = tmp_path / "new_bad.json"
+    f_old.write_text(js_in, encoding="utf-8")
+    new_ok = json.loads(js_in)
+    new_ok["properties"]["note"] = {"type": "string"}
+    f_new_ok.write_text(json.dumps(new_ok), encoding="utf-8")
+    new_bad = json.loads(js_in)
+    del new_bad["properties"]["expected_sha256"]
+    new_bad["required"] = ["id"]
+    f_new_bad.write_text(json.dumps(new_bad), encoding="utf-8")
+
+    r_ok = runner.invoke(app, ["diff", str(f_old), str(f_new_ok), "--strict-semver"])
+    assert r_ok.exit_code == 0
+    r_bad = runner.invoke(app, ["diff", str(f_old), str(f_new_bad), "--strict-semver"])
+    assert r_bad.exit_code == 1
+
+
+def test_tanukura_spec_contracts_compile_and_validate_end_to_end() -> None:
+    suite_src = Path(__file__).resolve().parents[3] / "tanukura-bento-suite" / "src"
+    for spec_dir in (suite_src / "tanukura_spec", suite_src / "tanukura_bento" / "spec"):
+        schemas_dir = spec_dir / "schemas"
+        compiled_dir = spec_dir / "compiled"
+        schema_files = sorted(schemas_dir.glob("*.schema.json"))
+        assert len(schema_files) >= 6
+
+        for sf in schema_files:
+            name = sf.name.replace(".schema.json", "")
+            rep = validate_schema(sf, format_id="JSON_SCHEMA")
+            assert rep.valid is True, f"{sf.name}: {rep.findings}"
+            dig = compute_schema_digest(sf, format_id="JSON_SCHEMA")
+            assert len(dig["schema_sha256"]) == 64
+
+            for sub, fmt, ext in (
+                ("proto3", "PROTOBUF", ".proto"),
+                ("zod", "TYPESCRIPT", ".ts"),
+                ("sqlite_strict", "SQL_DDL", ".sql"),
+                ("wit", "WIT", ".wit"),
+            ):
+                artifact = compiled_dir / sub / f"{name}{ext}"
+                assert artifact.exists(), f"Missing compiled artifact {artifact}"
+                art_rep = validate_schema(artifact, format_id=fmt)
+                assert art_rep.valid is True, f"{artifact.name}: {art_rep.findings}"
+
+
+def test_schema_smith_unions_array_refs_wit_keywords_and_sqlite_pk_fixes() -> None:
+    suite_src = Path(__file__).resolve().parents[3] / "tanukura-bento-suite" / "src"
+    schemas_dir = suite_src / "tanukura_spec" / "schemas"
+
+    # 1. anyOf multi-$ref union preservation on VaultPort
+    vault_schema = schemas_dir / "vault_port.schema.json"
+    vault_proto = translate_schema(vault_schema, "PROTOBUF")["output"]
+    assert "oneof request_value {" in vault_proto
+    assert "oneof response_value {" in vault_proto
+    for req_type in (
+        "VaultVerifyWeightRequest",
+        "VaultMapZeroCopyRequest",
+        "VaultResolveArtifactRequest",
+        "VaultListModelsRequest",
+    ):
+        assert req_type in vault_proto
+    assert validate_schema(vault_proto, format_id="PROTOBUF").valid is True
+
+    vault_ts = translate_schema(vault_schema, "TYPESCRIPT")["output"]
+    assert (
+        "VaultVerifyWeightRequest | VaultMapZeroCopyRequest | VaultResolveArtifactRequest | VaultListModelsRequest"
+        in vault_ts
+    )
+    assert "z.union([VaultVerifyWeightRequestSchema, VaultMapZeroCopyRequestSchema" in vault_ts
+    assert validate_schema(vault_ts, format_id="TYPESCRIPT").valid is True
+
+    vault_wit = translate_schema(vault_schema, "WIT")["output"]
+    assert "variant request-value {" in vault_wit
+    assert "variant response-value {" in vault_wit
+    assert validate_schema(vault_wit, format_id="WIT").valid is True
+
+    # 2. anyOf array-of-$ref InTotoSubject preservation on ExecutionReceipt
+    receipt_schema = schemas_dir / "execution_receipt.schema.json"
+    receipt_proto = translate_schema(receipt_schema, "PROTOBUF")["output"]
+    assert "repeated InTotoSubject subject =" in receipt_proto
+    receipt_ts = translate_schema(receipt_schema, "TYPESCRIPT")["output"]
+    assert "InTotoSubject[]" in receipt_ts
+    assert "z.array(InTotoSubjectSchema)" in receipt_ts
+    receipt_wit = translate_schema(receipt_schema, "WIT")["output"]
+    assert "subject: option<list<in-toto-subject>>" in receipt_wit
+
+    # 3. WIT %type reserved keyword escaping & unescaped keyword rejection
+    assert "%type: option<string>" in receipt_wit
+    assert validate_schema(receipt_wit, format_id="WIT").valid is True
+
+    unescaped_kw_wit = """
+package tanukura:kwtest@0.1.0;
+
+interface kwtest-types {
+  record sample {
+    type: string,
+    record: string,
+  }
+}
+"""
+    kw_rep = validate_schema(unescaped_kw_wit, format_id="WIT")
+    assert kw_rep.valid is False
+    assert any(f.code == "WIT_RESERVED_KEYWORD" for f in kw_rep.findings)
+
+    # 4. SQLite surrogate row_id PK and multi-row inserts on execution_receipt & cartridge_manifest
+    receipt_sql = translate_schema(receipt_schema, "SQL_DDL")["output"]
+    assert "row_id INTEGER PRIMARY KEY" in receipt_sql
+    assert "_type TEXT PRIMARY KEY" not in receipt_sql
+    assert "alg TEXT PRIMARY KEY" not in receipt_sql
+
+    manifest_sql = translate_schema(schemas_dir / "cartridge_manifest.schema.json", "SQL_DDL")["output"]
+    assert "apiVersion TEXT PRIMARY KEY" not in manifest_sql
+
+    for ddl in (receipt_sql, manifest_sql):
+        conn = sqlite3.connect(":memory:")
+        try:
+            conn.execute("PRAGMA foreign_keys=ON;")
+            conn.executescript(ddl)
+            if "execution_receipt" in ddl:
+                for i in range(2):
+                    conn.execute(
+                        "INSERT INTO execution_receipt (_type, cartridge_id, seq) VALUES (?, ?, ?)",
+                        ("https://in-toto.io/Statement/v1", "model-mapper", i),
+                    )
+                    conn.execute(
+                        "INSERT INTO signature_entry (alg, kid, jws) VALUES (?, ?, ?)",
+                        ("EdDSA", f"kid-{i}", f"jws-{i}"),
+                    )
+                assert conn.execute("SELECT COUNT(*) FROM execution_receipt").fetchone()[0] == 2
+                assert conn.execute("SELECT COUNT(*) FROM signature_entry").fetchone()[0] == 2
+            else:
+                for i in range(2):
+                    conn.execute(
+                        "INSERT INTO cartridge_manifest (apiVersion, kind, metadata) VALUES (?, ?, ?)",
+                        ("tanukura.dev/v1", "Cartridge", json.dumps({"id": f"c-{i}"})),
+                    )
+                assert conn.execute("SELECT COUNT(*) FROM cartridge_manifest").fetchone()[0] == 2
+        finally:
+            conn.close()
+

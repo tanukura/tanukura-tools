@@ -12,13 +12,23 @@ When run in-process via CLI or `pydantic-ai` tools, requires zero open ports and
 
 from __future__ import annotations
 
+import hmac
+import ipaddress
+import logging
+import os
+import re
+import secrets
 import sys
+import tempfile
 import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
-from fastapi import APIRouter, FastAPI, HTTPException
+from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Request, status
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from vm_vanguard.contracts import SingleBinaryK8sSpec, VmSpec
@@ -44,13 +54,18 @@ if _SUITE_SRC.exists() and str(_SUITE_SRC) not in sys.path:
 try:
     from tanukura_bento import (
         BENTO_PORTS,
+        TOKEN_HEADER,
         BentoAppManifest,
         BentoClient,
         BentoEvent,
         BentoEventBus,
         BentoRegistry,
+        auth_headers,
         bento_lifespan,
         create_bento_router,
+        get_bento_token,
+        require_bento_token,
+        verify_bento_token,
     )
 
     BENTO_AVAILABLE = True
@@ -64,6 +79,220 @@ except ImportError:
     BentoRegistry = Any  # type: ignore[misc, assignment]
     bento_lifespan = None  # type: ignore[assignment]
     create_bento_router = None  # type: ignore[assignment]
+
+    TOKEN_HEADER = "X-Bento-Token"
+    TOKEN_ENV = "BENTO_TOKEN"
+    TOKEN_FILENAME = "auth.token"
+    _MIN_TOKEN_BYTES = 32
+    _TOKEN_CACHE: dict[str, str] = {}
+
+    def _get_bento_home() -> Path:
+        override = os.environ.get("TANUKURA_BENTO_HOME", "").strip()
+        if override:
+            p = Path(override).resolve()
+        elif os.name == "nt":
+            base = Path(os.environ.get("APPDATA", str(Path.home() / "AppData" / "Roaming")))
+            p = base / "tanukura" / "bento"
+        else:
+            base = Path(os.environ.get("XDG_DATA_HOME", str(Path.home() / ".local" / "share")))
+            p = base / "tanukura" / "bento"
+        p.mkdir(parents=True, exist_ok=True)
+        return p
+
+    def _read_token(path: Path) -> str:
+        try:
+            return path.read_text(encoding="utf-8").strip()
+        except (FileNotFoundError, PermissionError, OSError):
+            return ""
+
+    def _create_token(path: Path) -> str:
+        token = secrets.token_urlsafe(_MIN_TOKEN_BYTES)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp_name = tempfile.mkstemp(prefix=".auth-", dir=str(path.parent))
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write(token + "\n")
+            os.chmod(tmp_name, 0o600)
+            os.replace(tmp_name, path)
+        except OSError:
+            Path(tmp_name).unlink(missing_ok=True)
+            raise
+        return _read_token(path) or token
+
+    def get_bento_token() -> str:
+        env_token = os.environ.get(TOKEN_ENV, "").strip()
+        if env_token:
+            return env_token
+        path = _get_bento_home() / TOKEN_FILENAME
+        key = str(path)
+        cached = _TOKEN_CACHE.get(key)
+        if cached:
+            return cached
+        token = _read_token(path)
+        if not token:
+            token = _create_token(path)
+        _TOKEN_CACHE[key] = token
+        return token
+
+    def verify_bento_token(candidate: str | None) -> bool:
+        if not candidate or not candidate.strip():
+            return False
+        return hmac.compare_digest(candidate.strip(), get_bento_token())
+
+    def require_bento_token(
+        x_bento_token: str | None = Header(default=None, alias=TOKEN_HEADER),
+    ) -> None:
+        if not verify_bento_token(x_bento_token):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"missing or invalid {TOKEN_HEADER}",
+            )
+
+    def auth_headers() -> dict[str, str]:
+        return {TOKEN_HEADER: get_bento_token()}
+
+
+_LOG = logging.getLogger(__name__)
+_LOOPBACK_HOSTS = ("127.0.0.1", "localhost", "[::1]")
+_HOST_LABEL_RE = re.compile(
+    r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$"
+)
+
+
+def _normalize_loopback_host(host: str) -> str | None:
+    cleaned = host.strip().lower()
+    if cleaned in ("127.0.0.1", "localhost"):
+        return cleaned
+    if cleaned in ("::1", "[::1]"):
+        return "[::1]"
+    return None
+
+
+def _sanitize_allowed_host(raw: str) -> str | None:
+    """Validate and normalize a `host[:port]` authority entry; reject wildcards and unspecified addresses."""
+    entry = raw.strip().lower()
+    if (
+        not entry
+        or "*" in entry
+        or not entry.isascii()
+        or any(ch.isspace() for ch in entry)
+        or any(ch in entry for ch in ("@", "/", "\\", "?", "#"))
+    ):
+        return None
+
+    port_str: str | None = None
+    if entry.startswith("["):
+        end = entry.find("]")
+        if end == -1:
+            return None
+        host_part = entry[: end + 1]
+        inner_ipv6 = entry[1:end]
+        rest = entry[end + 1 :]
+        try:
+            addr = ipaddress.IPv6Address(inner_ipv6)
+        except ValueError:
+            return None
+        if addr.is_unspecified:
+            return None
+        if rest:
+            if not rest.startswith(":") or len(rest) == 1:
+                return None
+            port_str = rest[1:]
+    else:
+        if "]" in entry:
+            return None
+        if ":" in entry:
+            if entry.count(":") != 1:
+                return None
+            host_part, port_str = entry.split(":", 1)
+        else:
+            host_part = entry
+        if not host_part or host_part in ("null", "0.0.0.0"):
+            return None
+        try:
+            ipv4 = ipaddress.IPv4Address(host_part)
+        except ValueError:
+            if not _HOST_LABEL_RE.fullmatch(host_part):
+                return None
+        else:
+            if ipv4.is_unspecified:
+                return None
+
+    if port_str is not None:
+        if not (port_str.isascii() and port_str.isdigit()):
+            return None
+        port_num = int(port_str)
+        if not (1 <= port_num <= 65535):
+            return None
+        return f"{host_part}:{port_num}"
+    return host_part
+
+
+def _sanitize_allowed_origin(raw: str) -> str | None:
+    """Validate and normalize an HTTP(S) origin; reject wildcards, credentials, paths, queries, and fragments."""
+    entry = raw.strip()
+    if (
+        not entry
+        or "*" in entry
+        or any(ch.isspace() for ch in entry)
+        or any(ch in entry for ch in ("@", "?", "#", "\\"))
+        or entry.lower() == "null"
+    ):
+        return None
+    try:
+        parsed = urlsplit(entry)
+        port = parsed.port
+    except ValueError:
+        return None
+    scheme = parsed.scheme.lower()
+    if scheme not in ("http", "https"):
+        return None
+    if not parsed.netloc or parsed.username is not None or parsed.password is not None:
+        return None
+    if parsed.path not in ("", "/") or parsed.query or parsed.fragment:
+        return None
+    if port is not None and not (1 <= port <= 65535):
+        return None
+    sanitized_netloc = _sanitize_allowed_host(parsed.netloc)
+    if sanitized_netloc is None:
+        return None
+    return f"{scheme}://{sanitized_netloc}"
+
+
+def _allowed_origins(host: str, port: int) -> list[str]:
+    """Exact loopback origins only (`PM-002`, Horizon 0)."""
+    candidates: list[str] = []
+    norm = _normalize_loopback_host(host)
+    if norm is not None:
+        candidates.append(norm)
+    candidates.extend(_LOOPBACK_HOSTS)
+    origins = [f"http://{h}:{port}" for h in dict.fromkeys(candidates)]
+    extra = os.environ.get("BENTO_ALLOWED_ORIGINS", "")
+    for item in extra.split(","):
+        sanitized = _sanitize_allowed_origin(item)
+        if sanitized is not None:
+            origins.append(sanitized)
+        elif item.strip():
+            _LOG.warning("Ignoring invalid BENTO_ALLOWED_ORIGINS entry: %r", item.strip())
+    return list(dict.fromkeys(origins))
+
+
+def _allowed_hosts(host: str, port: int) -> set[str]:
+    """`Host` header allowlist -- blocks DNS rebinding (`Host: evil.com`)."""
+    candidates: list[str] = []
+    norm = _normalize_loopback_host(host)
+    if norm is not None:
+        candidates.append(norm)
+    candidates.extend(_LOOPBACK_HOSTS)
+    hosts = {f"{h}:{port}" for h in candidates}
+    extra = os.environ.get("BENTO_ALLOWED_HOSTS", "")
+    for item in extra.split(","):
+        sanitized = _sanitize_allowed_host(item)
+        if sanitized is not None:
+            hosts.add(sanitized)
+        elif item.strip():
+            _LOG.warning("Ignoring invalid BENTO_ALLOWED_HOSTS entry: %r", item.strip())
+    return hosts
 
 
 class EphemeralRunRequest(BaseModel):
@@ -220,6 +449,25 @@ def create_vm_vanguard_app(
     app.state.manager = mgr
     app.state.bento = bento
 
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=_allowed_origins(host, port),
+        allow_credentials=True,
+        allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
+        allow_headers=["Content-Type", "X-Bento-Token"],
+    )
+
+    # Added after CORS so this middleware sits outermost: an untrusted `Host`
+    # header is refused before the request reaches a route or a CORS decision.
+    pinned_hosts = _allowed_hosts(host, port)
+
+    @app.middleware("http")
+    async def _pin_host_header(request: Request, call_next):
+        host_header = (request.headers.get("host") or "").strip().lower()
+        if not host_header or host_header not in pinned_hosts:
+            return JSONResponse({"detail": "untrusted Host header"}, status_code=403)
+        return await call_next(request)
+
     if bento.enabled and create_bento_router is not None and bento.manifest is not None:
         app.include_router(
             create_bento_router(
@@ -264,8 +512,12 @@ def create_vm_vanguard_app(
         }
 
     @app.get("/api/vms")
-    async def list_vms(sync: bool = False) -> dict[str, Any]:
+    async def list_vms(
+        sync: bool = False,
+        x_bento_token: str | None = Header(default=None, alias=TOKEN_HEADER),
+    ) -> dict[str, Any]:
         if sync:
+            require_bento_token(x_bento_token)
             records = await mgr.sync_with_hypervisor()
         else:
             records = mgr.store.list_vms(include_destroyed=False)
@@ -275,7 +527,7 @@ def create_vm_vanguard_app(
             "memory_budget": budget.model_dump(),
         }
 
-    @app.post("/api/vms/persistent")
+    @app.post("/api/vms/persistent", dependencies=[Depends(require_bento_token)])
     async def provision_persistent(
         spec: VmSpec,
         start_immediately: bool = True,
@@ -288,7 +540,7 @@ def create_vm_vanguard_app(
         )
         return rec.model_dump()
 
-    @app.post("/api/vms/preset/{preset}")
+    @app.post("/api/vms/preset/{preset}", dependencies=[Depends(require_bento_token)])
     async def provision_preset(
         preset: str,
         name: str = "",
@@ -299,7 +551,7 @@ def create_vm_vanguard_app(
         rec = await mgr.provision_persistent_vm(spec, start_immediately=start_immediately)
         return rec.model_dump()
 
-    @app.post("/api/vms/ephemeral/run")
+    @app.post("/api/vms/ephemeral/run", dependencies=[Depends(require_bento_token)])
     async def run_ephemeral(req: EphemeralRunRequest) -> dict[str, Any]:
         rep = await mgr.run_ephemeral(
             req.command,
@@ -316,7 +568,7 @@ def create_vm_vanguard_app(
         )
         return rep.model_dump()
 
-    @app.post("/api/vms/{vm_id}/start")
+    @app.post("/api/vms/{vm_id}/start", dependencies=[Depends(require_bento_token)])
     async def start_vm(vm_id: str) -> dict[str, Any]:
         try:
             rec = await mgr.start_vm(vm_id)
@@ -324,7 +576,7 @@ def create_vm_vanguard_app(
         except LookupError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 
-    @app.post("/api/vms/{vm_id}/stop")
+    @app.post("/api/vms/{vm_id}/stop", dependencies=[Depends(require_bento_token)])
     async def stop_vm(vm_id: str) -> dict[str, Any]:
         try:
             rec = await mgr.stop_vm(vm_id)
@@ -332,7 +584,7 @@ def create_vm_vanguard_app(
         except LookupError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 
-    @app.post("/api/vms/{vm_id}/exec")
+    @app.post("/api/vms/{vm_id}/exec", dependencies=[Depends(require_bento_token)])
     async def exec_in_vm(vm_id: str, req: VmExecRequest) -> dict[str, Any]:
         try:
             rep = await mgr.exec_in_vm(
@@ -346,14 +598,14 @@ def create_vm_vanguard_app(
         except LookupError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 
-    @app.post("/api/vms/{vm_id}/k8s/bootstrap")
+    @app.post("/api/vms/{vm_id}/k8s/bootstrap", dependencies=[Depends(require_bento_token)])
     async def bootstrap_k8s(vm_id: str, spec: SingleBinaryK8sSpec | None = None) -> dict[str, Any]:
         try:
             return await mgr.bootstrap_single_binary_k8s(vm_id, k8s_spec=spec)
         except LookupError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 
-    @app.delete("/api/vms/{vm_id}")
+    @app.delete("/api/vms/{vm_id}", dependencies=[Depends(require_bento_token)])
     async def destroy_vm(vm_id: str, force_persistent: bool = False) -> dict[str, Any]:
         try:
             return await mgr.destroy_vm(vm_id, force_persistent=force_persistent)
@@ -362,7 +614,7 @@ def create_vm_vanguard_app(
         except Exception as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    @app.post("/api/vms/memory/reclaim")
+    @app.post("/api/vms/memory/reclaim", dependencies=[Depends(require_bento_token)])
     async def reclaim_memory(req: ReclaimMemoryRequest) -> dict[str, Any]:
         rep = await mgr.reclaim_memory_for_models(
             reason=req.reason,

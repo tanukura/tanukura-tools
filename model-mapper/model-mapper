@@ -1,0 +1,6 @@
+#!/usr/bin/env python
+"""Standalone launcher: `python model-mapper ...` matches `python -m model_mapper ...` (Playbook 03 C-10)."""
+
+from model_mapper.cli import app
+
+app()

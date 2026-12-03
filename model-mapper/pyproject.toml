@@ -1,0 +1,69 @@
+[project]
+name = "model-mapper"
+version = "0.1.0"
+description = "Cross-platform desktop GUI & CLI for managing a single app-agnostic AI/LLM Model Vault via zero-copy Hard Links, Symlinks, Junctions, and native app config overrides."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Tanukura" }]
+requires-python = ">=3.12"
+dependencies = [
+    "cryptography>=42.0",
+    "fastapi>=0.115.0",
+    "pydantic>=2.10",
+    "pywebview>=5.3",
+    "pyyaml>=6.0.2",
+    "rich>=13.9.0",
+    "tanukura-bento-suite",
+    "typer>=0.12.5",
+    "uvicorn>=0.32.0",
+]
+
+[project.urls]
+Homepage = "https://github.com/tanukura/tanukura-tools/tree/main/model-mapper"
+Repository = "https://github.com/tanukura/tanukura-tools/tree/main/model-mapper"
+Issues = "https://github.com/tanukura/tanukura-tools/tree/main/model-mapper/issues"
+
+[project.optional-dependencies]
+dev = [
+    "httpx>=0.27.2",
+    "import-linter>=2.0",
+    "pytest>=8.3.0",
+    "ruff>=0.7.0",
+]
+
+[project.scripts]
+model-mapper = "model_mapper.cli:app"
+model-mapper-gui = "model_mapper.desktop:launch_desktop"
+
+[tool.uv.sources]
+tanukura-bento-suite = { path = "../../tanukura-bento-suite", editable = true }
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/model_mapper"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+addopts = "--basetemp=.pytest_tmp"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "UP"]
+ignore = ["E501"]
+
+[tool.importlinter]
+root_packages = ["model_mapper"]
+
+[[tool.importlinter.contracts]]
+name = "Flagship cartridges never import a sibling cartridge"
+type = "forbidden"
+source_modules = ["model_mapper"]
+forbidden_modules = ["pr_proctor", "stream_steward"]

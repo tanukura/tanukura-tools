@@ -11,11 +11,13 @@ import binascii
 import hashlib
 import hmac
 import json
+import math
 import re
 import struct
 import time
 import tomllib
 import uuid
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
@@ -1739,3 +1741,978 @@ def generate_and_audit_sbom(
         sbom_document=sbom_doc,
         validation=_build_validation_report(std_id, findings),
     )
+
+
+# ---------------------------------------------------------------------------
+# RFC 8785 JCS & RFC 7515 Ed25519 EdDSA JWS Helpers (`WC-03` / `WC-04`)
+# ---------------------------------------------------------------------------
+
+
+def _jcs_format_float(value: float) -> str:
+    if not math.isfinite(value):
+        raise ValueError(f"RFC 8785 JCS forbids non-finite floats: {value!r}")
+    if value == 0.0:
+        return "0"
+    if value.is_integer() and abs(value) < 1e21:
+        return str(int(value))
+    abs_val = abs(value)
+    if 1e-6 <= abs_val < 1e21:
+        raw = repr(value)
+        if "e" not in raw and "E" not in raw:
+            return raw.rstrip("0").rstrip(".") if "." in raw else raw
+        sign = "-" if value < 0 else ""
+        mant_str, exp_str = raw.lstrip("-").lower().split("e")
+        exp = int(exp_str)
+        digits = mant_str.replace(".", "")
+        dot_pos = mant_str.index(".") if "." in mant_str else len(mant_str)
+        new_dot = dot_pos + exp
+        if new_dot <= 0:
+            return f"{sign}0.{'0' * (-new_dot)}{digits}".rstrip("0").rstrip(".")
+        if new_dot >= len(digits):
+            return f"{sign}{digits}{'0' * (new_dot - len(digits))}"
+        return f"{sign}{digits[:new_dot]}.{digits[new_dot:]}".rstrip("0").rstrip(".")
+    raw = repr(value)
+    mant, exp_str = raw.lower().split("e")
+    if "." in mant:
+        mant = mant.rstrip("0").rstrip(".")
+    exp_i = int(exp_str)
+    return f"{mant}e{'+' if exp_i >= 0 else ''}{exp_i}"
+
+
+def canonicalize_jcs(value: Any) -> str:
+    """Serialize *value* per RFC 8785 JSON Canonicalization Scheme (JCS)."""
+    if value is None:
+        return "null"
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, int):
+        return str(value)
+    if isinstance(value, float):
+        return _jcs_format_float(value)
+    if isinstance(value, str):
+        return json.dumps(value, ensure_ascii=False)
+    if isinstance(value, (list, tuple)):
+        return "[" + ",".join(canonicalize_jcs(item) for item in value) + "]"
+    if isinstance(value, Mapping):
+        items = sorted(
+            ((str(k), v) for k, v in value.items()),
+            key=lambda kv: kv[0].encode("utf-16-be"),
+        )
+        return "{" + ",".join(f"{json.dumps(k, ensure_ascii=False)}:{canonicalize_jcs(v)}" for k, v in items) + "}"
+    if hasattr(value, "model_dump"):
+        return canonicalize_jcs(value.model_dump(mode="json", by_alias=True))
+    raise TypeError(f"Unsupported type for RFC 8785 JCS canonicalization: {type(value).__name__}")
+
+
+def canonical_jcs_sha256(value: Any) -> str:
+    """Return lowercase hex SHA-256 of the RFC 8785 JCS canonical form of *value*."""
+    return hashlib.sha256(canonicalize_jcs(value).encode("utf-8")).hexdigest()
+
+
+def _import_ed25519():
+    try:
+        from cryptography.exceptions import InvalidSignature
+        from cryptography.hazmat.primitives import serialization
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import (
+            Ed25519PrivateKey,
+            Ed25519PublicKey,
+        )
+    except ImportError as exc:  # pragma: no cover - guarded fallback
+        raise RuntimeError(
+            "cryptography>=42.0 is required for Ed25519 key generation and EdDSA JWS operations"
+        ) from exc
+    return Ed25519PrivateKey, Ed25519PublicKey, serialization, InvalidSignature
+
+
+def _ed25519_thumbprint(x_b64: str) -> str:
+    canon = canonicalize_jcs({"crv": "Ed25519", "kty": "OKP", "x": x_b64})
+    return _b64url_encode(hashlib.sha256(canon.encode("utf-8")).digest())
+
+
+def generate_ed25519_keypair() -> dict[str, Any]:
+    """Generate an Ed25519 OKP keypair with RFC 7638 JWK thumbprint ``kid``."""
+    ed_priv_cls, _, serialization, _ = _import_ed25519()
+    priv = ed_priv_cls.generate()
+    pub = priv.public_key()
+    d_bytes = priv.private_bytes(
+        encoding=serialization.Encoding.Raw,
+        format=serialization.PrivateFormat.Raw,
+        encryption_algorithm=serialization.NoEncryption(),
+    )
+    x_bytes = pub.public_bytes(
+        encoding=serialization.Encoding.Raw,
+        format=serialization.PublicFormat.Raw,
+    )
+    x_b64 = _b64url_encode(x_bytes)
+    d_b64 = _b64url_encode(d_bytes)
+    kid = _ed25519_thumbprint(x_b64)
+    return {
+        "kid": kid,
+        "public_jwk": {
+            "kty": "OKP",
+            "crv": "Ed25519",
+            "x": x_b64,
+            "kid": kid,
+            "alg": "EdDSA",
+            "use": "sig",
+        },
+        "private_jwk": {
+            "kty": "OKP",
+            "crv": "Ed25519",
+            "x": x_b64,
+            "d": d_b64,
+            "kid": kid,
+            "alg": "EdDSA",
+            "use": "sig",
+        },
+    }
+
+
+def _coerce_ed25519_private_key(key_input: Mapping[str, Any] | str | bytes | Any) -> tuple[Any, str | None]:
+    ed_priv_cls, _, serialization, _ = _import_ed25519()
+    if isinstance(key_input, ed_priv_cls):
+        pub_x = _b64url_encode(
+            key_input.public_key().public_bytes(
+                encoding=serialization.Encoding.Raw,
+                format=serialization.PublicFormat.Raw,
+            )
+        )
+        return key_input, _ed25519_thumbprint(pub_x)
+    if isinstance(key_input, str) and key_input.lstrip().startswith("{"):
+        key_input = json.loads(key_input)
+    if isinstance(key_input, Mapping):
+        if key_input.get("kty") != "OKP" or key_input.get("crv") != "Ed25519" or "d" not in key_input:
+            raise ValueError("private_jwk must be an OKP Ed25519 JWK containing 'd'")
+        priv = ed_priv_cls.from_private_bytes(_b64url_decode(str(key_input["d"])))
+        kid = str(key_input.get("kid") or "") or None
+        if kid is None and "x" in key_input:
+            kid = _ed25519_thumbprint(str(key_input["x"]))
+        return priv, kid
+    raw_bytes = key_input.encode("utf-8") if isinstance(key_input, str) else bytes(key_input)
+    priv = serialization.load_pem_private_key(raw_bytes, password=None)
+    if not isinstance(priv, ed_priv_cls):
+        raise ValueError("PEM private key is not an Ed25519 key")
+    pub_x = _b64url_encode(
+        priv.public_key().public_bytes(
+            encoding=serialization.Encoding.Raw,
+            format=serialization.PublicFormat.Raw,
+        )
+    )
+    return priv, _ed25519_thumbprint(pub_x)
+
+
+def _coerce_ed25519_public_key(key_input: Mapping[str, Any] | str | bytes | Any) -> tuple[Any, str | None]:
+    ed_priv_cls, ed_pub_cls, serialization, _ = _import_ed25519()
+    if isinstance(key_input, ed_pub_cls):
+        pub_x = _b64url_encode(
+            key_input.public_bytes(
+                encoding=serialization.Encoding.Raw,
+                format=serialization.PublicFormat.Raw,
+            )
+        )
+        return key_input, _ed25519_thumbprint(pub_x)
+    if isinstance(key_input, ed_priv_cls):
+        pub = key_input.public_key()
+        pub_x = _b64url_encode(
+            pub.public_bytes(
+                encoding=serialization.Encoding.Raw,
+                format=serialization.PublicFormat.Raw,
+            )
+        )
+        return pub, _ed25519_thumbprint(pub_x)
+    if isinstance(key_input, str) and key_input.lstrip().startswith("{"):
+        key_input = json.loads(key_input)
+    if isinstance(key_input, Mapping):
+        if key_input.get("kty") != "OKP" or key_input.get("crv") != "Ed25519" or "x" not in key_input:
+            raise ValueError("public_jwk must be an OKP Ed25519 JWK containing 'x'")
+        x_b64 = str(key_input["x"])
+        pub = ed_pub_cls.from_public_bytes(_b64url_decode(x_b64))
+        kid = str(key_input.get("kid") or "") or _ed25519_thumbprint(x_b64)
+        return pub, kid
+    raw_bytes = key_input.encode("utf-8") if isinstance(key_input, str) else bytes(key_input)
+    pub = serialization.load_pem_public_key(raw_bytes)
+    if not isinstance(pub, ed_pub_cls):
+        raise ValueError("PEM public key is not an Ed25519 key")
+    pub_x = _b64url_encode(
+        pub.public_bytes(
+            encoding=serialization.Encoding.Raw,
+            format=serialization.PublicFormat.Raw,
+        )
+    )
+    return pub, _ed25519_thumbprint(pub_x)
+
+
+def sign_jws_eddsa(
+    payload: Mapping[str, Any] | str | bytes,
+    private_key: Mapping[str, Any] | str | bytes | Any,
+    *,
+    kid: str | None = None,
+    header: Mapping[str, Any] | None = None,
+) -> str:
+    """Create a compact RFC 7515 EdDSA (Ed25519) JWS over *payload*."""
+    priv_obj, inferred_kid = _coerce_ed25519_private_key(private_key)
+    eff_kid = kid or inferred_kid
+    hdr: dict[str, Any] = dict(header or {})
+    hdr["alg"] = "EdDSA"
+    hdr.setdefault("typ", "JOSE")
+    if eff_kid:
+        hdr.setdefault("kid", eff_kid)
+
+    if isinstance(payload, bytes):
+        payload_bytes = payload
+    elif isinstance(payload, str):
+        payload_bytes = payload.encode("utf-8")
+    else:
+        payload_bytes = canonicalize_jcs(payload).encode("utf-8")
+
+    h_b64 = _b64url_encode(canonicalize_jcs(hdr).encode("utf-8"))
+    p_b64 = _b64url_encode(payload_bytes)
+    signing_input = f"{h_b64}.{p_b64}".encode("ascii")
+    sig_bytes = priv_obj.sign(signing_input)
+    return f"{h_b64}.{p_b64}.{_b64url_encode(sig_bytes)}"
+
+
+def verify_jws_eddsa(
+    jws_token: str,
+    public_key: Mapping[str, Any] | str | bytes | Any,
+    *,
+    expected_kid: str | None = None,
+) -> dict[str, Any]:
+    """Verify a compact RFC 7515 EdDSA (Ed25519) JWS and return verification status + decoded data."""
+    _, _, _, invalid_sig_exc = _import_ed25519()
+    if not isinstance(jws_token, str):
+        return {"valid": False, "error": "JWS token must be a string", "header": {}, "payload": None}
+    parts = jws_token.strip().split(".")
+    if len(parts) != 3 or not all(parts):
+        return {"valid": False, "error": "Malformed compact JWS (expected 3 non-empty segments)", "header": {}, "payload": None}
+
+    h_b64, p_b64, s_b64 = parts
+    try:
+        hdr_raw = _b64url_decode(h_b64)
+        header_obj = json.loads(hdr_raw.decode("utf-8"))
+        if not isinstance(header_obj, dict):
+            raise ValueError("JWS header must be a JSON object")
+        payload_bytes = _b64url_decode(p_b64)
+        sig_bytes = _b64url_decode(s_b64)
+    except Exception as exc:
+        return {"valid": False, "error": f"JWS decoding failed: {exc}", "header": {}, "payload": None}
+
+    if header_obj.get("alg") != "EdDSA":
+        return {
+            "valid": False,
+            "error": f"Unsupported or disallowed JWS alg {header_obj.get('alg')!r}; expected 'EdDSA'",
+            "header": header_obj,
+            "payload": None,
+        }
+
+    tok_kid = header_obj.get("kid")
+    if expected_kid is not None and tok_kid != expected_kid:
+        return {
+            "valid": False,
+            "error": f"JWS kid mismatch: expected {expected_kid!r}, got {tok_kid!r}",
+            "header": header_obj,
+            "payload": None,
+            "kid": tok_kid,
+        }
+
+    try:
+        pub_obj, key_kid = _coerce_ed25519_public_key(public_key)
+        if tok_kid is not None and expected_kid is None and isinstance(public_key, Mapping) and public_key.get("kid"):
+            if tok_kid != str(public_key["kid"]):
+                return {
+                    "valid": False,
+                    "error": f"JWS kid {tok_kid!r} does not match key kid {public_key['kid']!r}",
+                    "header": header_obj,
+                    "payload": None,
+                    "kid": tok_kid,
+                }
+        pub_obj.verify(sig_bytes, f"{h_b64}.{p_b64}".encode("ascii"))
+    except invalid_sig_exc:
+        return {
+            "valid": False,
+            "error": "Ed25519 JWS signature verification failed",
+            "header": header_obj,
+            "payload": None,
+            "kid": tok_kid,
+        }
+    except Exception as exc:
+        return {
+            "valid": False,
+            "error": f"Ed25519 key/signature error: {exc}",
+            "header": header_obj,
+            "payload": None,
+            "kid": tok_kid,
+        }
+
+    parsed_payload: Any = None
+    try:
+        parsed_payload = json.loads(payload_bytes.decode("utf-8"))
+    except Exception:
+        parsed_payload = None
+
+    return {
+        "valid": True,
+        "error": None,
+        "header": header_obj,
+        "payload": parsed_payload,
+        "payload_bytes": payload_bytes,
+        "kid": tok_kid or key_kid,
+    }
+
+
+# ---------------------------------------------------------------------------
+# in-toto v1.0 Execution Statement, Dual Attestation & Trust Root Epochs (WC-04)
+# ---------------------------------------------------------------------------
+
+INTOTO_STATEMENT_TYPE = "https://in-toto.io/Statement/v1"
+EXECUTION_RECEIPT_PREDICATE_TYPE = "https://tanukura.dev/attestation/execution-receipt/v1"
+TRUST_ROOT_SCHEMA_VERSION = "tanukura.trust_root.v1"
+CRL_SCHEMA_VERSION = "tanukura.crl.v1"
+
+
+def _utc_iso_now() -> str:
+    return datetime.now(UTC).isoformat()
+
+
+def _normalize_jwk_public(jwk_input: Mapping[str, Any] | str | bytes | Any) -> dict[str, Any]:
+    """Normalize an Ed25519 public key into a clean public OKP JWK dict with RFC 7638 ``kid``."""
+    pub_obj, inferred_kid = _coerce_ed25519_public_key(jwk_input)
+    _, _, serialization, _ = _import_ed25519()
+    x_b64 = _b64url_encode(
+        pub_obj.public_bytes(
+            encoding=serialization.Encoding.Raw,
+            format=serialization.PublicFormat.Raw,
+        )
+    )
+    kid = _ed25519_thumbprint(x_b64)
+    if isinstance(jwk_input, Mapping) and jwk_input.get("kid"):
+        # Ensure kid matches thumbprint when provided or trust explicit thumbprint
+        kid = str(jwk_input["kid"])
+    elif inferred_kid:
+        kid = inferred_kid
+    return {
+        "kty": "OKP",
+        "crv": "Ed25519",
+        "x": x_b64,
+        "kid": kid,
+        "alg": "EdDSA",
+        "use": "sig",
+    }
+
+
+def _strip_statement_signatures(statement: Mapping[str, Any]) -> dict[str, Any]:
+    """Return a copy of an in-toto Statement without mutable signature envelopes."""
+    cleaned = dict(statement)
+    cleaned.pop("signatures", None)
+    cleaned.pop("host_attestation", None)
+    return cleaned
+
+
+def build_intoto_execution_statement(
+    *,
+    receipt_id: str = "",
+    seq: int = 0,
+    prev_receipt_sha256: str = "",
+    cartridge_id: str = "bentod",
+    cartridge_version: str = "0.1.0",
+    cartridge_digest: str = "",
+    capability: str = "tanukura.receipt.v1",
+    operation: str = "execute",
+    input_sha256: str = "",
+    output_sha256: str = "",
+    decision: Literal["ALLOW", "DENY", "ALLOW_WITH_APPROVAL"] = "ALLOW",
+    taint_level: str = "TRUSTED_USER",
+    workflow_run_id: str = "",
+    idempotency_key: str = "",
+    ledger_instance_uuid: str = "",
+    tenant_id: str = "tnt_default",
+    workspace_id: str = "ws_local",
+    parent_receipt_id: str | None = None,
+    timestamp: str | None = None,
+    hlc: Mapping[str, Any] | None = None,
+    policy_engine: str = "google-cel-v1",
+    policy_bundle_id: str = "",
+    policy_bundle_sha256: str = "",
+    human_approval_jws_thumbprint: str | None = None,
+    eval_status: str = "PASS",
+    duration_ms: int = 0,
+    tokens_in: int = 0,
+    tokens_out: int = 0,
+    estimated_cost_usd: float = 0.0,
+    model_id: str = "",
+    model_sha256: str = "",
+    sandbox_profile: str = "",
+    principal_hash: str = "",
+    spiffe_id: str = "",
+    merkle_batch: Mapping[str, Any] | None = None,
+    subject: list[dict[str, Any]] | None = None,
+    signatures: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Construct a canonical in-toto v1.0 ExecutionReceipt Statement dict."""
+    ts = timestamp or _utc_iso_now()
+    eff_in_sha = input_sha256 or ("0" * 64)
+    eff_out_sha = output_sha256 or eff_in_sha
+    eff_op = operation or capability or "execute"
+    subj = subject or [
+        {
+            "name": eff_op,
+            "digest": {"sha256": eff_out_sha.removeprefix("sha256:")},
+        }
+    ]
+    predicate: dict[str, Any] = {
+        "receipt_id": receipt_id,
+        "ledger_instance_uuid": ledger_instance_uuid,
+        "tenant_id": tenant_id,
+        "workspace_id": workspace_id,
+        "workflow_run_id": workflow_run_id,
+        "parent_receipt_id": parent_receipt_id,
+        "seq": int(seq),
+        "prev_receipt_sha256": prev_receipt_sha256,
+        "decision": decision,
+        "timestamp": ts,
+        "hlc": dict(hlc) if hlc is not None else None,
+        "cartridge_id": cartridge_id,
+        "capability": capability,
+        "operation": eff_op,
+        "input_sha256": eff_in_sha,
+        "output_sha256": eff_out_sha,
+        "actor": {
+            "principal_hash": principal_hash,
+            "spiffe_id": spiffe_id,
+            "cartridge_id": cartridge_id,
+            "cartridge_version": cartridge_version,
+            "cartridge_digest": cartridge_digest,
+        },
+        "inputs": {
+            "operation": eff_op,
+            "input_sha256": eff_in_sha,
+            "taint_level": taint_level,
+            "idempotency_key": idempotency_key,
+        },
+        "artifacts": {
+            "model_id": model_id,
+            "model_sha256": model_sha256,
+            "sandbox_profile": sandbox_profile,
+            "output_sha256": eff_out_sha,
+        },
+        "governance": {
+            "policy_engine": policy_engine,
+            "policy_bundle_id": policy_bundle_id,
+            "policy_bundle_sha256": policy_bundle_sha256,
+            "policy_decision": decision,
+            "human_approval_jws_thumbprint": human_approval_jws_thumbprint,
+            "eval_status": eval_status,
+        },
+        "telemetry": {
+            "duration_ms": int(duration_ms),
+            "tokens_in": int(tokens_in),
+            "tokens_out": int(tokens_out),
+            "estimated_cost_usd": float(estimated_cost_usd),
+        },
+        "merkle_batch": dict(merkle_batch) if merkle_batch is not None else None,
+    }
+    stmt: dict[str, Any] = {
+        "_type": INTOTO_STATEMENT_TYPE,
+        "subject": subj,
+        "predicateType": EXECUTION_RECEIPT_PREDICATE_TYPE,
+        "predicate": predicate,
+    }
+    if signatures is not None:
+        stmt["signatures"] = dict(signatures)
+    return stmt
+
+
+def sign_worker_claim(
+    claim_payload: Mapping[str, Any],
+    worker_private_jwk: Mapping[str, Any] | str | bytes | Any,
+    *,
+    kid: str | None = None,
+) -> dict[str, str]:
+    """Sign a worker execution claim (operation, input_sha256, output_sha256, duration_ms) with EdDSA."""
+    _, inferred_kid = _coerce_ed25519_private_key(worker_private_jwk)
+    eff_kid = kid or inferred_kid or ""
+    jws = sign_jws_eddsa(dict(claim_payload), worker_private_jwk, kid=eff_kid or None)
+    return {"alg": "EdDSA", "kid": eff_kid, "jws": jws}
+
+
+def verify_worker_claim(
+    claim_or_jws: str | Mapping[str, Any],
+    worker_public_jwk: Mapping[str, Any] | str | bytes | Any,
+    *,
+    expected_kid: str | None = None,
+) -> dict[str, Any]:
+    """Verify a worker_claim JWS or SignatureEntry dict against *worker_public_jwk*."""
+    if isinstance(claim_or_jws, Mapping):
+        alg = claim_or_jws.get("alg")
+        if alg is not None and alg != "EdDSA":
+            return {"valid": False, "error": f"Disallowed worker_claim alg {alg!r}", "payload": None}
+        jws_tok = str(claim_or_jws.get("jws") or "")
+        entry_kid = claim_or_jws.get("kid")
+        eff_kid = expected_kid or (str(entry_kid) if entry_kid else None)
+    else:
+        jws_tok = str(claim_or_jws)
+        eff_kid = expected_kid
+    return verify_jws_eddsa(jws_tok, worker_public_jwk, expected_kid=eff_kid)
+
+
+def sign_host_attestation(
+    statement: Mapping[str, Any],
+    host_private_jwk: Mapping[str, Any] | str | bytes | Any,
+    *,
+    kid: str | None = None,
+) -> dict[str, str]:
+    """Counter-sign an in-toto ExecutionReceipt statement (excluding ``signatures``) with Host Key."""
+    _, inferred_kid = _coerce_ed25519_private_key(host_private_jwk)
+    eff_kid = kid or inferred_kid or ""
+    unsigned = _strip_statement_signatures(statement)
+    jws = sign_jws_eddsa(unsigned, host_private_jwk, kid=eff_kid or None)
+    return {"alg": "EdDSA", "kid": eff_kid, "jws": jws}
+
+
+def verify_host_attestation(
+    statement_or_jws: str | Mapping[str, Any],
+    host_public_jwk: Mapping[str, Any] | str | bytes | Any,
+    *,
+    expected_kid: str | None = None,
+) -> dict[str, Any]:
+    """Verify a host_attestation JWS and confirm its decoded payload matches *statement_or_jws*."""
+    if isinstance(statement_or_jws, str):
+        return verify_jws_eddsa(statement_or_jws, host_public_jwk, expected_kid=expected_kid)
+
+    if not isinstance(statement_or_jws, Mapping):
+        return {"valid": False, "error": "statement must be a Mapping or JWS string", "payload": None}
+
+    sigs = statement_or_jws.get("signatures")
+    host_entry: Any = None
+    if isinstance(sigs, Mapping):
+        host_entry = sigs.get("host_attestation")
+    elif isinstance(statement_or_jws.get("host_attestation"), Mapping):
+        host_entry = statement_or_jws.get("host_attestation")
+    elif isinstance(statement_or_jws.get("host_attestation"), str):
+        host_entry = {"alg": "EdDSA", "jws": statement_or_jws.get("host_attestation")}
+
+    if not isinstance(host_entry, Mapping) or not host_entry.get("jws"):
+        return {"valid": False, "error": "Missing signatures.host_attestation.jws", "payload": None}
+    if host_entry.get("alg") not in (None, "EdDSA"):
+        return {"valid": False, "error": f"Disallowed host_attestation alg {host_entry.get('alg')!r}", "payload": None}
+
+    entry_kid = host_entry.get("kid")
+    eff_kid = expected_kid or (str(entry_kid) if entry_kid else None)
+    res = verify_jws_eddsa(str(host_entry["jws"]), host_public_jwk, expected_kid=eff_kid)
+    if not res.get("valid"):
+        return res
+
+    unsigned = _strip_statement_signatures(statement_or_jws)
+    signed_payload = res.get("payload")
+    if not isinstance(signed_payload, Mapping):
+        return {"valid": False, "error": "host_attestation JWS payload must be a JSON object", "payload": None}
+
+    # Check full statement payload binding when JWS wraps an in-toto statement
+    if "_type" in signed_payload and "_type" in unsigned:
+        if canonical_jcs_sha256(signed_payload) != canonical_jcs_sha256(unsigned):
+            return {
+                "valid": False,
+                "error": "host_attestation JWS payload digest mismatch against receipt statement",
+                "payload": signed_payload,
+                "kid": res.get("kid"),
+            }
+    return res
+
+
+def create_trust_root_manifest(
+    root_private_jwk: Mapping[str, Any] | str | bytes | Any,
+    host_public_jwk: Mapping[str, Any] | str | bytes | Any,
+    *,
+    valid_from_seq: int = 0,
+    ledger_instance_uuid: str = "",
+    created_at: str | None = None,
+) -> str:
+    """Create a signed ``trust_root.jws`` wrapping the initial ``KeyEpochManifest``."""
+    root_pub = _normalize_jwk_public(root_private_jwk)
+    host_pub = _normalize_jwk_public(host_public_jwk)
+    now = created_at or _utc_iso_now()
+    manifest = {
+        "schema_version": TRUST_ROOT_SCHEMA_VERSION,
+        "ledger_instance_uuid": ledger_instance_uuid,
+        "root_kid": root_pub["kid"],
+        "root_public_jwk": root_pub,
+        "epochs": [
+            {
+                "epoch": 1,
+                "kid": host_pub["kid"],
+                "public_jwk": host_pub,
+                "valid_from_seq": int(valid_from_seq),
+                "valid_until_seq": None,
+                "status": "ACTIVE",
+                "revoked_after_seq": None,
+                "parent_kid": None,
+                "rotation_receipt": None,
+                "created_at": now,
+            }
+        ],
+        "reinitializations": [],
+        "updated_at": now,
+    }
+    return sign_jws_eddsa(manifest, root_private_jwk, kid=root_pub["kid"])
+
+
+def verify_trust_root_manifest(
+    trust_root_jws: str,
+    root_public_jwk: Mapping[str, Any] | str | bytes | Any | None = None,
+) -> dict[str, Any]:
+    """Verify ``trust_root.jws`` signature, schema, and key-rotation proof chain."""
+    if not isinstance(trust_root_jws, str) or len(trust_root_jws.strip().split(".")) != 3:
+        return {"valid": False, "error": "VERIFY_ERR_TRUST_ROOT: malformed trust_root.jws", "manifest": None}
+
+    parts = trust_root_jws.strip().split(".")
+    try:
+        hdr = json.loads(_b64url_decode(parts[0]).decode("utf-8"))
+        raw_payload = json.loads(_b64url_decode(parts[1]).decode("utf-8"))
+    except Exception as exc:
+        return {"valid": False, "error": f"VERIFY_ERR_TRUST_ROOT: decode error: {exc}", "manifest": None}
+
+    if not isinstance(hdr, Mapping) or hdr.get("alg") != "EdDSA":
+        return {"valid": False, "error": "VERIFY_ERR_TRUST_ROOT: disallowed JWS alg", "manifest": None}
+    if not isinstance(raw_payload, dict) or raw_payload.get("schema_version") != TRUST_ROOT_SCHEMA_VERSION:
+        return {"valid": False, "error": "VERIFY_ERR_TRUST_ROOT: invalid KeyEpochManifest schema", "manifest": None}
+
+    verify_key = root_public_jwk if root_public_jwk is not None else raw_payload.get("root_public_jwk")
+    if not verify_key:
+        return {"valid": False, "error": "VERIFY_ERR_TRUST_ROOT: missing root_public_jwk", "manifest": None}
+
+    res = verify_jws_eddsa(trust_root_jws, verify_key)
+    if not res.get("valid"):
+        return {"valid": False, "error": f"VERIFY_ERR_TRUST_ROOT: {res.get('error')}", "manifest": None}
+
+    epochs = raw_payload.get("epochs")
+    if not isinstance(epochs, list) or not epochs:
+        return {"valid": False, "error": "VERIFY_ERR_TRUST_ROOT: empty epochs list", "manifest": None}
+
+    # Verify dual-signed key.rotated.v1 receipts on rotated epochs
+    by_kid = {str(ep.get("kid")): ep for ep in epochs if isinstance(ep, Mapping) and ep.get("kid")}
+    for ep in epochs:
+        if not isinstance(ep, Mapping):
+            return {"valid": False, "error": "VERIFY_ERR_TRUST_ROOT: malformed epoch entry", "manifest": None}
+        rot = ep.get("rotation_receipt")
+        if isinstance(rot, Mapping):
+            ep_kid = str(ep.get("kid") or "")
+            old_kid = str(rot.get("old_kid") or ep.get("parent_kid") or "")
+            new_kid = str(rot.get("new_kid") or ep_kid)
+            old_ep = by_kid.get(old_kid)
+            if not old_ep:
+                return {"valid": False, "error": f"VERIFY_ERR_TRUST_ROOT: missing parent epoch {old_kid}", "manifest": None}
+            if new_kid != ep_kid or (ep.get("parent_kid") and old_kid != str(ep.get("parent_kid"))):
+                return {
+                    "valid": False,
+                    "error": f"VERIFY_ERR_TRUST_ROOT: rotation_receipt kid mismatch on epoch {ep_kid}",
+                    "manifest": None,
+                }
+            old_sig_res = verify_jws_eddsa(str(rot.get("old_signature_jws") or ""), old_ep["public_jwk"], expected_kid=old_kid)
+            new_sig_res = verify_jws_eddsa(str(rot.get("new_signature_jws") or ""), ep["public_jwk"], expected_kid=new_kid)
+            if not old_sig_res.get("valid") or not new_sig_res.get("valid"):
+                return {
+                    "valid": False,
+                    "error": f"VERIFY_ERR_TRUST_ROOT: invalid dual signature on rotation to {new_kid}",
+                    "manifest": None,
+                }
+            exp_seq = int(ep.get("valid_from_seq", -1))
+            for sig_label, sig_payload in (
+                ("old_signature_jws", old_sig_res.get("payload")),
+                ("new_signature_jws", new_sig_res.get("payload")),
+            ):
+                if not isinstance(sig_payload, Mapping):
+                    return {
+                        "valid": False,
+                        "error": f"VERIFY_ERR_TRUST_ROOT: {sig_label} payload must be a JSON object",
+                        "manifest": None,
+                    }
+                sig_seq = sig_payload.get("effective_seq")
+                if (
+                    sig_payload.get("event_type") != "key.rotated.v1"
+                    or str(sig_payload.get("old_kid") or "") != str(old_ep.get("kid") or "")
+                    or str(sig_payload.get("new_kid") or "") != ep_kid
+                    or sig_seq is None
+                    or isinstance(sig_seq, bool)
+                    or int(sig_seq) != exp_seq
+                ):
+                    return {
+                        "valid": False,
+                        "error": f"VERIFY_ERR_TRUST_ROOT: {sig_label} payload binding mismatch on rotation to {ep_kid}",
+                        "manifest": None,
+                    }
+
+    return {"valid": True, "error": None, "manifest": raw_payload, "kid": res.get("kid")}
+
+
+def rotate_key_epoch(
+    trust_root_jws: str,
+    *,
+    root_private_jwk: Mapping[str, Any] | str | bytes | Any,
+    old_private_jwk: Mapping[str, Any] | str | bytes | Any,
+    new_public_jwk: Mapping[str, Any] | str | bytes | Any,
+    new_private_jwk: Mapping[str, Any] | str | bytes | Any,
+    effective_seq: int,
+    root_public_jwk: Mapping[str, Any] | str | bytes | Any | None = None,
+) -> dict[str, Any]:
+    """Rotate the active host key epoch with a dual-signed ``key.rotated.v1`` transition."""
+    ver = verify_trust_root_manifest(trust_root_jws, root_public_jwk=root_public_jwk)
+    if not ver.get("valid"):
+        raise ValueError(str(ver.get("error") or "Invalid trust_root.jws"))
+
+    manifest = json.loads(json.dumps(ver["manifest"]))
+    epochs: list[dict[str, Any]] = manifest["epochs"]
+    old_pub = _normalize_jwk_public(old_private_jwk)
+    new_pub = _normalize_jwk_public(new_public_jwk)
+    old_kid = old_pub["kid"]
+    new_kid = new_pub["kid"]
+    eff_seq = max(0, int(effective_seq))
+    now = _utc_iso_now()
+
+    active_ep = next((ep for ep in reversed(epochs) if ep.get("status") == "ACTIVE"), None)
+    if active_ep is None:
+        raise ValueError("No ACTIVE epoch found in trust_root.jws")
+    if active_ep["kid"] != old_kid:
+        raise ValueError(f"old_private_jwk kid {old_kid!r} does not match active epoch kid {active_ep['kid']!r}")
+
+    active_ep["status"] = "ROTATED"
+    active_ep["valid_until_seq"] = max(int(active_ep.get("valid_from_seq", 0)), eff_seq - 1) if eff_seq > 0 else 0
+
+    rot_body = {
+        "event_type": "key.rotated.v1",
+        "old_kid": old_kid,
+        "new_kid": new_kid,
+        "effective_seq": eff_seq,
+        "timestamp": now,
+    }
+    old_sig = sign_jws_eddsa(rot_body, old_private_jwk, kid=old_kid)
+    new_sig = sign_jws_eddsa(rot_body, new_private_jwk, kid=new_kid)
+    rotation_receipt = {
+        **rot_body,
+        "old_signature_jws": old_sig,
+        "new_signature_jws": new_sig,
+    }
+
+    next_epoch_num = max(int(ep.get("epoch", 0)) for ep in epochs) + 1
+    epochs.append(
+        {
+            "epoch": next_epoch_num,
+            "kid": new_kid,
+            "public_jwk": new_pub,
+            "valid_from_seq": eff_seq,
+            "valid_until_seq": None,
+            "status": "ACTIVE",
+            "revoked_after_seq": None,
+            "parent_kid": old_kid,
+            "rotation_receipt": rotation_receipt,
+            "created_at": now,
+        }
+    )
+    manifest["updated_at"] = now
+    root_pub = _normalize_jwk_public(root_private_jwk)
+    new_jws = sign_jws_eddsa(manifest, root_private_jwk, kid=root_pub["kid"])
+    return {
+        "trust_root_jws": new_jws,
+        "old_kid": old_kid,
+        "new_kid": new_kid,
+        "effective_seq": eff_seq,
+        "rotation_receipt": rotation_receipt,
+        "manifest": manifest,
+    }
+
+
+def revoke_key_epoch(
+    trust_root_jws: str,
+    *,
+    root_private_jwk: Mapping[str, Any] | str | bytes | Any,
+    kid: str,
+    compromised_at_seq: int,
+    reason: str = "compromised",
+    root_public_jwk: Mapping[str, Any] | str | bytes | Any | None = None,
+) -> dict[str, Any]:
+    """Mark *kid* as ``REVOKED`` effective ``seq > compromised_at_seq`` in ``trust_root.jws``."""
+    ver = verify_trust_root_manifest(trust_root_jws, root_public_jwk=root_public_jwk)
+    if not ver.get("valid"):
+        raise ValueError(str(ver.get("error") or "Invalid trust_root.jws"))
+
+    manifest = json.loads(json.dumps(ver["manifest"]))
+    epochs: list[dict[str, Any]] = manifest["epochs"]
+    seq_cutoff = max(0, int(compromised_at_seq))
+    now = _utc_iso_now()
+
+    matched = [ep for ep in epochs if ep.get("kid") == kid]
+    for ep in matched:
+        ep["status"] = "REVOKED"
+        ep["revoked_after_seq"] = seq_cutoff
+        ep["revocation_reason"] = reason
+        ep["revoked_at"] = now
+
+    manifest["updated_at"] = now
+    root_pub = _normalize_jwk_public(root_private_jwk)
+    new_jws = sign_jws_eddsa(manifest, root_private_jwk, kid=root_pub["kid"])
+    return {
+        "trust_root_jws": new_jws,
+        "kid": kid,
+        "matched_epoch": bool(matched),
+        "compromised_at_seq": seq_cutoff,
+        "manifest": manifest,
+    }
+
+
+def reinitialize_key_epoch(
+    trust_root_jws: str,
+    *,
+    root_private_jwk: Mapping[str, Any] | str | bytes | Any,
+    new_public_jwk: Mapping[str, Any] | str | bytes | Any,
+    local_seq: int,
+    anchored_seq: int,
+    last_anchored_root: str = "",
+    root_public_jwk: Mapping[str, Any] | str | bytes | Any | None = None,
+) -> dict[str, Any]:
+    """Recover from host key loss by closing prior epoch and recording ``ledger.epoch_reinitialized.v1``."""
+    ver = verify_trust_root_manifest(trust_root_jws, root_public_jwk=root_public_jwk)
+    if not ver.get("valid"):
+        raise ValueError(str(ver.get("error") or "Invalid trust_root.jws"))
+
+    manifest = json.loads(json.dumps(ver["manifest"]))
+    epochs: list[dict[str, Any]] = manifest["epochs"]
+    new_pub = _normalize_jwk_public(new_public_jwk)
+    new_kid = new_pub["kid"]
+    now = _utc_iso_now()
+
+    prev_kid: str | None = None
+    for ep in epochs:
+        if ep.get("status") == "ACTIVE":
+            ep["status"] = "SUPERSEDED"
+            ep["valid_until_seq"] = int(local_seq)
+            prev_kid = str(ep.get("kid") or "") or None
+
+    eff_seq = int(local_seq) + 1
+    reinit_event = {
+        "event_type": "ledger.epoch_reinitialized.v1",
+        "previous_kid": prev_kid,
+        "new_kid": new_kid,
+        "gap_start_seq": int(local_seq),
+        "gap_end_seq": int(anchored_seq),
+        "anchored_seq": int(anchored_seq),
+        "last_anchored_root": last_anchored_root,
+        "effective_seq": eff_seq,
+        "timestamp": now,
+    }
+    manifest.setdefault("reinitializations", []).append(reinit_event)
+    next_epoch_num = max(int(ep.get("epoch", 0)) for ep in epochs) + 1
+    epochs.append(
+        {
+            "epoch": next_epoch_num,
+            "kid": new_kid,
+            "public_jwk": new_pub,
+            "valid_from_seq": eff_seq,
+            "valid_until_seq": None,
+            "status": "ACTIVE",
+            "revoked_after_seq": None,
+            "parent_kid": prev_kid,
+            "rotation_receipt": None,
+            "gap_start_seq": int(local_seq),
+            "gap_end_seq": int(anchored_seq),
+            "anchored_seq": int(anchored_seq),
+            "last_anchored_root": last_anchored_root,
+            "created_at": now,
+        }
+    )
+    manifest["updated_at"] = now
+    root_pub = _normalize_jwk_public(root_private_jwk)
+    new_jws = sign_jws_eddsa(manifest, root_private_jwk, kid=root_pub["kid"])
+    return {
+        "trust_root_jws": new_jws,
+        "new_kid": new_kid,
+        "reinit_event": reinit_event,
+        "manifest": manifest,
+    }
+
+
+def resolve_epoch_key_for_seq(
+    manifest: Mapping[str, Any],
+    kid: str,
+    seq: int,
+) -> dict[str, Any]:
+    """Resolve and validate the signing epoch key for ``(kid, seq)`` against revocation/range."""
+    epochs = manifest.get("epochs") or []
+    matches = [ep for ep in epochs if isinstance(ep, Mapping) and ep.get("kid") == kid]
+    if not matches:
+        return {"valid": False, "error": f"VERIFY_ERR_UNKNOWN_KEY: kid {kid!r} not in trust_root", "public_jwk": None}
+
+    seq_i = int(seq)
+    for ep in matches:
+        status = str(ep.get("status") or "").upper()
+        rev_after = ep.get("revoked_after_seq")
+        if status == "REVOKED" and rev_after is not None and seq_i > int(rev_after):
+            return {
+                "valid": False,
+                "error": f"VERIFY_ERR_KEY_REVOKED: kid {kid!r} revoked after seq={rev_after} (receipt seq={seq_i})",
+                "public_jwk": None,
+            }
+        v_from = int(ep.get("valid_from_seq", 0))
+        v_until = ep.get("valid_until_seq")
+        if seq_i < v_from:
+            continue
+        if v_until is not None and seq_i > int(v_until):
+            continue
+        return {"valid": True, "error": None, "public_jwk": dict(ep["public_jwk"]), "epoch": dict(ep)}
+
+    return {
+        "valid": False,
+        "error": f"VERIFY_ERR_KEY_EPOCH: kid {kid!r} not valid at seq={seq_i}",
+        "public_jwk": None,
+    }
+
+
+def create_crl_jws(
+    root_private_jwk: Mapping[str, Any] | str | bytes | Any,
+    revocations: list[Mapping[str, Any]] | None = None,
+    *,
+    crl_version: int = 1,
+) -> str:
+    """Create a signed ``crl.jws`` listing revoked key IDs and sequence cutoffs."""
+    root_pub = _normalize_jwk_public(root_private_jwk)
+    entries = [dict(r) for r in (revocations or [])]
+    revoked_kids = sorted({str(r["kid"]) for r in entries if r.get("kid")})
+    payload = {
+        "schema_version": CRL_SCHEMA_VERSION,
+        "crl_version": int(crl_version),
+        "revoked_kids": revoked_kids,
+        "revocations": entries,
+        "updated_at": _utc_iso_now(),
+    }
+    return sign_jws_eddsa(payload, root_private_jwk, kid=root_pub["kid"])
+
+
+def verify_crl_jws(
+    crl_text: str,
+    root_public_jwk: Mapping[str, Any] | str | bytes | Any | None = None,
+) -> dict[str, Any]:
+    """Verify a signed ``crl.jws`` (or parse legacy JSON CRL object when unsigned)."""
+    stripped = (crl_text or "").strip()
+    if not stripped:
+        return {"valid": False, "error": "Empty CRL", "payload": None}
+    if stripped.startswith("{"):
+        try:
+            obj = json.loads(stripped)
+            if isinstance(obj, dict):
+                return {"valid": True, "error": None, "payload": obj, "signed": False}
+        except Exception as exc:
+            return {"valid": False, "error": f"Malformed JSON CRL: {exc}", "payload": None}
+    if root_public_jwk is None:
+        parts = stripped.split(".")
+        if len(parts) != 3:
+            return {"valid": False, "error": "Malformed crl.jws", "payload": None}
+        try:
+            payload = json.loads(_b64url_decode(parts[1]).decode("utf-8"))
+        except Exception as exc:
+            return {"valid": False, "error": f"Failed to decode crl.jws: {exc}", "payload": None}
+        return {"valid": True, "error": None, "payload": payload, "signed": True}
+    res = verify_jws_eddsa(stripped, root_public_jwk)
+    return {
+        "valid": bool(res.get("valid")),
+        "error": res.get("error"),
+        "payload": res.get("payload"),
+        "signed": True,
+    }

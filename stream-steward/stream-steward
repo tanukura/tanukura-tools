@@ -1,0 +1,6 @@
+#!/usr/bin/env python
+"""Standalone launcher: `python stream-steward ...` matches `python -m stream_steward ...` (Playbook 03 C-10)."""
+
+from stream_steward.cli import app
+
+app()

@@ -1,4 +1,4 @@
-﻿<div align="center">
+<div align="center">
 
 <a href="https://github.com/tanukura">
   <img src="docs/assets/tanukura-bento-shield.svg" alt="Tanukura Bento Suite v0.0.1" width="328" />
@@ -12,9 +12,10 @@
 
 <p>
   <a href="https://github.com/tanukura"><img src="https://img.shields.io/badge/Tanukura-Bento_v0.0.1-BA2F1D?style=flat" alt="Tanukura Bento v0.0.1" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-0EA5E9?style=flat" alt="License MIT" /></a>
   <a href="DESIGN.md"><img src="https://img.shields.io/badge/Docs-DESIGN.md-10B981?style=flat" alt="Design Doc" /></a>
   <img src="https://img.shields.io/badge/Engine-Pure_Python_DSP_%2B_Pillow-06B6D4?style=flat" alt="Pure Python DSP + Pillow" />
-  <img src="https://img.shields.io/badge/Standards-EBU_Â·_IETF_Â·_ITU--R_Â·_MMA_Â·_W3C-8B5CF6?style=flat" alt="Standards Governed" />
+  <img src="https://img.shields.io/badge/Standards-EBU_·_IETF_·_ITU--R_·_MMA_·_W3C-8B5CF6?style=flat" alt="Standards Governed" />
   <img src="https://img.shields.io/badge/Agentic-Code_Puppy_%2B_pydantic--ai-F59E0B?style=flat" alt="Code Puppy Plugin" />
 </p>
 
@@ -24,7 +25,7 @@
 
 ## Overview
 
-**Sonic Synthesis** (`sonic-synthesis` / `ssynth`) gives coding and vision agents eyes and ears for audio engineering, procedural sound design, MIDI composition, and broadcast loudness complianceâ€”running 100% in-process with **zero external C/FFmpeg runtime dependencies and zero background servers**:
+**Sonic Synthesis** (`sonic-synthesis` / `ssynth`) gives coding and vision agents eyes and ears for audio engineering, procedural sound design, MIDI composition, and broadcast loudness compliance—running 100% in-process with **zero external C/FFmpeg runtime dependencies and zero background servers**:
 
 1. **3-Panel Dark-Mode Audio Visual Feedback Sheet (`render_audio_visual_feedback`):**
    Converts any audio or MIDI file into a high-contrast 3-panel diagnostic PNG sheet returned directly to vision-capable LLMs via `pydantic_ai.ToolReturn` + `BinaryContent(media_type="image/png")`:
@@ -42,12 +43,12 @@
 
 | Format ID | Extensions | Creating / Maintaining Body | Governing Standards Enforced |
 | :--- | :--- | :--- | :--- |
-| **`WAV`** | `.wav`, `.wave`, `.bwf` | **Microsoft, IBM &amp; EBU** | **RIFF WAVE 1.0**, **EBU Tech 3285 (BWF)**, **ITU-R BS.1352**, **RFC 2361** â€” `RIFF....WAVE` header, `fmt ` chunk format tags (`0x0001` PCM, `0x0003` IEEE Float, `0xFFFE` Extensible), `BlockAlign`, `ByteRate`, and `data` chunk bounds |
-| **`FLAC`** | `.flac` | **IETF CELLAR WG &amp; Xiph.Org** | **IETF RFC 9639** â€” 4-byte `fLaC` magic, mandatory first `STREAMINFO` block (type 0, 34 bytes), block-size bounds, 20-bit sample rate, channel count, bit depth, total samples, and 16-byte MD5 signature |
-| **`OGG` / `OPUS`** | `.ogg`, `.opus`, `.oga` | **IETF &amp; Xiph.Org** | **IETF RFC 3533 (Ogg)**, **IETF RFC 6716 / RFC 7845 (Opus)**, **Vorbis I** â€” `OggS` capture pattern, BOS page flag (`0x02`), segment table framing, `OpusHead` or `\x01vorbis` identification header |
-| **`AIFF`** | `.aiff`, `.aif`, `.aifc` | **Apple Inc. &amp; Electronic Arts** | **Apple AIFF v1.3**, **AIFF-C**, **EA IFF 85** â€” `FORM....AIFF`/`AIFC` header, `COMM` chunk with 80-bit IEEE 754 extended sample rate, and `SSND` chunk bounds |
-| **`MIDI`** | `.mid`, `.midi`, `.smf` | **MIDI Manufacturers Association (MMA)** | **MMA SMF 1.0**, **MIDI 2.0**, **RFC 6295** â€” `MThd` header chunk, format `0`/`1`/`2`, track count matching `MTrk` chunks, non-zero time division, and VLQ event framing |
-| **`WEBVTT`** | `.vtt`, `.webvtt` | **W3C Timed Text Working Group** | **W3C WebVTT**, **RFC 8216** â€” UTF-8 `WEBVTT` header signature and `[HH:]MM:SS.mmm --> [HH:]MM:SS.mmm` strictly increasing cue timestamps |
+| **`WAV`** | `.wav`, `.wave`, `.bwf` | **Microsoft, IBM &amp; EBU** | **RIFF WAVE 1.0**, **EBU Tech 3285 (BWF)**, **ITU-R BS.1352**, **RFC 2361** — `RIFF....WAVE` header, `fmt ` chunk format tags (`0x0001` PCM, `0x0003` IEEE Float, `0xFFFE` Extensible), `BlockAlign`, `ByteRate`, and `data` chunk bounds |
+| **`FLAC`** | `.flac` | **IETF CELLAR WG &amp; Xiph.Org** | **IETF RFC 9639** — 4-byte `fLaC` magic, mandatory first `STREAMINFO` block (type 0, 34 bytes), block-size bounds, 20-bit sample rate, channel count, bit depth, total samples, and 16-byte MD5 signature |
+| **`OGG` / `OPUS`** | `.ogg`, `.opus`, `.oga` | **IETF &amp; Xiph.Org** | **IETF RFC 3533 (Ogg)**, **IETF RFC 6716 / RFC 7845 (Opus)**, **Vorbis I** — `OggS` capture pattern, BOS page flag (`0x02`), segment table framing, `OpusHead` or `\x01vorbis` identification header |
+| **`AIFF`** | `.aiff`, `.aif`, `.aifc` | **Apple Inc. &amp; Electronic Arts** | **Apple AIFF v1.3**, **AIFF-C**, **EA IFF 85** — `FORM....AIFF`/`AIFC` header, `COMM` chunk with 80-bit IEEE 754 extended sample rate, and `SSND` chunk bounds |
+| **`MIDI`** | `.mid`, `.midi`, `.smf` | **MIDI Manufacturers Association (MMA)** | **MMA SMF 1.0**, **MIDI 2.0**, **RFC 6295** — `MThd` header chunk, format `0`/`1`/`2`, track count matching `MTrk` chunks, non-zero time division, and VLQ event framing |
+| **`WEBVTT`** | `.vtt`, `.webvtt` | **W3C Timed Text Working Group** | **W3C WebVTT**, **RFC 8216** — UTF-8 `WEBVTT` header signature and `[HH:]MM:SS.mmm --> [HH:]MM:SS.mmm` strictly increasing cue timestamps |
 
 ---
 
@@ -94,3 +95,9 @@ sonic-synthesis midi melody.mid --tempo 120 --render-wav melody.wav
 # Install the bento.sonic_synthesis UC tool into Code Puppy
 sonic-synthesis install-puppy
 ```
+
+---
+
+## License
+
+Copyright (C) 2026 Tanukura. Released under the **MIT License (`MIT`)**. See [`LICENSE`](LICENSE).

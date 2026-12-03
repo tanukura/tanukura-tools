@@ -1,0 +1,89 @@
+# model-mapper: flagship Tier-3 cartridge manifest (Playbook 03 section 2).
+# Runs as a `tanukura-wire/v1` stdio worker (`python -m model_mapper serve-worker`); status stays
+# `experimental` until the next certification pass. Re-sign after any change: `bento cartridge sign .`
+apiVersion: tanukura.dev/v1
+kind: Cartridge
+metadata:
+  id: model-mapper
+  name: Model Mapper
+  version: 0.1.0
+  tier: tier3_product
+  owner: platform-eng
+  license: AGPL-3.0-only
+runtime:
+  transport: stdio
+  entrypoint:
+    - python
+    - -m
+    - model_mapper
+    - serve-worker
+  isolation: process
+  resources:
+    max_memory_mb: 1024
+    startup_timeout_ms: 5000
+    idle_ttl_seconds: 300
+    max_concurrent_requests: 4
+    max_queue_depth: 32
+capabilities:
+  provides:
+    - contract: tanukura.vault.v1
+      operations:
+        - verify_weight
+        - map_zero_copy
+        - resolve_artifact
+        - list_models
+  requires:
+    - contract: tanukura.receipt.v1
+      optional: true
+events:
+  publishes:
+    - "model.verified.v1"
+    - "model.mapped.v1"
+  subscribes:
+    - "cluster.busy.v1"
+permissions:
+  network_egress:
+    mode: allowlist
+    domains:
+      - "huggingface.co"
+  filesystem:
+    read:
+      - "${WORKSPACE_DIR}"
+    write:
+      - "${CARTRIDGE_DATA_DIR}"
+      - "${MODEL_VAULT_DIR}"
+  secrets:
+    - "huggingface.read"
+  pii_access: false
+  taint_policy:
+    allow_egress_when_tainted: false
+  require_human_approval_for:
+    - "vault.delete_model"
+resilience:
+  fallback_adapter: none
+  circuit_breaker:
+    max_errors_per_minute: 10
+    max_cost_usd_per_hour: 5.0
+    cooldown_seconds: 60
+# Wave D auto-yield policy (Playbook 08 §7): preempt a running operation once cluster pressure
+# exceeds `budget_ms`, flush `<checkpoint_dir>/<job_id>.ckpt.zst` atomically (`.tmp` → fsync →
+# rename), and `resume` bit-identically from the checkpointed cursor. Documented rather than
+# declared: `CartridgeManifest` forbids unknown top-level fields, so an `auto_yield:` mapping
+# would fail validation.
+# auto_yield:
+#   budget_ms: 250
+#   checkpoint_dir: checkpoints
+#   resume: true
+supply_chain:
+  sbom_path: sbom.cdx.json
+  signature_path: cartridge.sig
+lifecycle:
+  status: experimental
+  sunset_date: "2027-01-25"
+  eval_suite: evals/golden.yaml
+ui:
+  mount_path: /c/model-mapper
+  nav_label: Model Mapper
+  slots:
+    - bento.sidebar
+    - bento.status_bar

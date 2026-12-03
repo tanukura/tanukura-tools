@@ -1,4 +1,4 @@
-﻿<div align="center">
+<div align="center">
 
 <a href="https://github.com/tanukura">
   <img src="docs/assets/tanukura-bento-shield.svg" alt="Tanukura Bento Suite v0.0.1" width="328" />
@@ -12,8 +12,9 @@
 
 <p>
   <a href="https://github.com/tanukura"><img src="https://img.shields.io/badge/Tanukura-Bento_v0.0.1-BA2F1D?style=flat" alt="Tanukura Bento v0.0.1" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-0EA5E9?style=flat" alt="License MIT" /></a>
   <a href="DESIGN.md"><img src="https://img.shields.io/badge/Docs-DESIGN.md-10B981?style=flat" alt="Design Doc" /></a>
-  <img src="https://img.shields.io/badge/Standards-Khronos_Â·_ISO_10303_Â·_3MF_Â·_OpenUSD_Â·_Ucamco-8B5CF6?style=flat" alt="Standards Governed" />
+  <img src="https://img.shields.io/badge/Standards-Khronos_·_ISO_10303_·_3MF_·_OpenUSD_·_Ucamco-8B5CF6?style=flat" alt="Standards Governed" />
   <img src="https://img.shields.io/badge/Agentic-Code_Puppy_%2B_pydantic--ai-F59E0B?style=flat" alt="Code Puppy Plugin" />
 </p>
 
@@ -38,13 +39,13 @@
 
 | Format ID | Extensions | Organizing Body | Governing Standards Enforced |
 | :--- | :--- | :--- | :--- |
-| **`GLTF`** | `.gltf`, `.glb` | **Khronos Group &amp; ISO/IEC JTC 1/SC 24** | **ISO/IEC 12113:2022 / glTF 2.0** â€” `asset.version == "2.0"`, `scenes`/`nodes`/`meshes`/`accessors`/`bufferViews`/`buffers` index bounds; binary `.glb` 12-byte magic `0x46546C67` (`glTF`), version `2`, total length, 4-byte aligned `JSON` (`0x4E4F534A`) &amp; `BIN\0` (`0x004E4942`) chunks |
-| **`OBJ`** | `.obj` | **Wavefront Technologies** | **Wavefront OBJ Specification** â€” `v`, `vn`, `vt` finite coordinate arity and `f` 1-based / relative vertex, UV, and normal index bounds |
-| **`STL`** | `.stl` | **3D Systems Inc.** | **Stereolithography ASCII &amp; Binary Spec** â€” ASCII `solid ... endsolid` balanced `facet normal` / `outer loop` / 3x `vertex` blocks, or Binary 80-byte header + `uint32LE` count + `84 + 50 * N` exact byte length rule |
-| **`THREE_MF`** | `.3mf` | **3MF Consortium** | **3MF Core Spec v1.3.0 &amp; ISO/IEC 29500-2 (OPC)** â€” OPC ZIP `[Content_Types].xml`, `3D/3dmodel.model` XML namespace `http://schemas.microsoft.com/3dmanufacturing/core/2015/02`, `<mesh><vertices><triangles>` index bounds |
-| **`USD`** | `.usda`, `.usd` | **Alliance for OpenUSD (AOUSD) &amp; Pixar** | **OpenUSD USDA 1.0 Grammar** â€” `#usda 1.0` magic header, balanced prim blocks, `def Xform` / `def Mesh`, `point3f[] points`, `int[] faceVertexCounts`, `int[] faceVertexIndices` topology sum invariant |
-| **`STEP`** | `.step`, `.stp` | **ISO TC 184/SC 4** | **ISO 10303-21 Clear Text Encoding** â€” `ISO-10303-21;` header, `HEADER;` (`FILE_DESCRIPTION`, `FILE_NAME`, `FILE_SCHEMA`), `DATA;` entity instances, `END-ISO-10303-21;` trailer |
-| **`GERBER`** | `.gbr`, `.ger`, `.gtl`, `.gbl` | **Ucamco NV** | **Gerber Layer Format RS-274X / X2** â€” `%FSLAX...Y...*%` coordinate format, `%MOMM*%`/`%MOIN*%` unit mode, `%ADD...*%` aperture definitions, `M02*` EOF marker |
+| **`GLTF`** | `.gltf`, `.glb` | **Khronos Group &amp; ISO/IEC JTC 1/SC 24** | **ISO/IEC 12113:2022 / glTF 2.0** — `asset.version == "2.0"`, `scenes`/`nodes`/`meshes`/`accessors`/`bufferViews`/`buffers` index bounds; binary `.glb` 12-byte magic `0x46546C67` (`glTF`), version `2`, total length, 4-byte aligned `JSON` (`0x4E4F534A`) &amp; `BIN\0` (`0x004E4942`) chunks |
+| **`OBJ`** | `.obj` | **Wavefront Technologies** | **Wavefront OBJ Specification** — `v`, `vn`, `vt` finite coordinate arity and `f` 1-based / relative vertex, UV, and normal index bounds |
+| **`STL`** | `.stl` | **3D Systems Inc.** | **Stereolithography ASCII &amp; Binary Spec** — ASCII `solid ... endsolid` balanced `facet normal` / `outer loop` / 3x `vertex` blocks, or Binary 80-byte header + `uint32LE` count + `84 + 50 * N` exact byte length rule |
+| **`THREE_MF`** | `.3mf` | **3MF Consortium** | **3MF Core Spec v1.3.0 &amp; ISO/IEC 29500-2 (OPC)** — OPC ZIP `[Content_Types].xml`, `3D/3dmodel.model` XML namespace `http://schemas.microsoft.com/3dmanufacturing/core/2015/02`, `<mesh><vertices><triangles>` index bounds |
+| **`USD`** | `.usda`, `.usd` | **Alliance for OpenUSD (AOUSD) &amp; Pixar** | **OpenUSD USDA 1.0 Grammar** — `#usda 1.0` magic header, balanced prim blocks, `def Xform` / `def Mesh`, `point3f[] points`, `int[] faceVertexCounts`, `int[] faceVertexIndices` topology sum invariant |
+| **`STEP`** | `.step`, `.stp` | **ISO TC 184/SC 4** | **ISO 10303-21 Clear Text Encoding** — `ISO-10303-21;` header, `HEADER;` (`FILE_DESCRIPTION`, `FILE_NAME`, `FILE_SCHEMA`), `DATA;` entity instances, `END-ISO-10303-21;` trailer |
+| **`GERBER`** | `.gbr`, `.ger`, `.gtl`, `.gbl` | **Ucamco NV** | **Gerber Layer Format RS-274X / X2** — `%FSLAX...Y...*%` coordinate format, `%MOMM*%`/`%MOIN*%` unit mode, `%ADD...*%` aperture definitions, `M02*` EOF marker |
 
 ---
 
@@ -89,3 +90,9 @@ mesh-marshal convert gear_blank.glb gear_blank.3mf
 # Render 4-panel orthographic + normal-shaded isometric contact sheet PNG
 mesh-marshal render gear_blank.3mf -o contact_sheet.png
 ```
+
+---
+
+## License
+
+Copyright (C) 2026 Tanukura. Released under the **MIT License (`MIT`)**. See [`LICENSE`](LICENSE).

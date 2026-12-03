@@ -1,6 +1,6 @@
 """Standards Registry & Compliance Validators for Schema Smith.
 
-Governs 7 canonical schema, contract, and tabular specifications by their organizing bodies:
+Governs 8 canonical schema, contract, and tabular specifications by their organizing bodies:
 1. `JSON_SCHEMA` — IETF / JSON Schema Draft 2020-12 (`https://json-schema.org/draft/2020-12/schema`)
 2. `OPENAPI` — Linux Foundation OpenAPI Initiative (OAI) OpenAPI 3.1.0
 3. `PYDANTIC` — Pydantic v2 (`BaseModel`, `Field`, `ConfigDict`) Python 3.12+ AST & runtime contract
@@ -8,6 +8,7 @@ Governs 7 canonical schema, contract, and tabular specifications by their organi
 5. `PROTOBUF` — CNCF / Google Protocol Buffers `proto3` Language Specification
 6. `TYPESCRIPT` — ECMA-262 / TypeScript `interface` & `zod` schema definitions
 7. `CSV` — IETF RFC 4180 Comma-Separated Values (`text/csv`)
+8. `WIT` — Bytecode Alliance / WebAssembly Component Model Interface Types (`.wit`)
 """
 
 from __future__ import annotations
@@ -38,7 +39,7 @@ class SchemaStandardSpec(BaseModel):
     file_extensions: tuple[str, ...] = Field(..., description="Standard file extensions.")
     structural_rules: tuple[str, ...] = Field(..., description="Normative validation clauses enforced by Schema Smith.")
     supports_translation_to: tuple[str, ...] = Field(
-        default=("JSON_SCHEMA", "OPENAPI", "PYDANTIC", "SQL_DDL", "PROTOBUF", "TYPESCRIPT"),
+        default=("JSON_SCHEMA", "OPENAPI", "PYDANTIC", "SQL_DDL", "PROTOBUF", "TYPESCRIPT", "WIT"),
         description="Target formats supported by the universal translator.",
     )
 
@@ -88,10 +89,10 @@ SCHEMA_STANDARDS_REGISTRY: dict[str, SchemaStandardSpec] = {
         structural_rules=(
             "Clause 8.1.1: Root object SHOULD declare `$schema` pointing to Draft 2020-12 (`https://json-schema.org/draft/2020-12/schema`).",
             "Clause 6.1.1: `type` keyword MUST be a valid JSON Schema primitive (`object`, `array`, `string`, `integer`, `number`, `boolean`, `null`) or non-empty list thereof.",
-            "Clause 10.3.1.2: `properties` MUST be an object mapping property names to valid sub-schema objects.",
+            "Clause 10.3.1.2: `properties` MUST be an object mapping property names to valid sub-schema objects.",  # bento-guard: allow  (JSON-Schema clause number, not an IP)
             "Clause 6.5.3: `required` MUST be an array of unique strings, and every required key SHOULD exist in `properties`.",
             "Clause 8.2.4: Reusable definitions MUST use `$defs` (Draft 2020-12) rather than legacy `definitions` (Draft-07).",
-            "Clause 10.3.2.3: Object schemas SHOULD explicitly declare `additionalProperties` (e.g. `false`) for strict contract hygiene.",
+            "Clause 10.3.2.3: Object schemas SHOULD explicitly declare `additionalProperties` (e.g. `false`) for strict contract hygiene.",  # bento-guard: allow  (JSON-Schema clause number, not an IP)
         ),
     ),
     "OPENAPI": SchemaStandardSpec(
@@ -187,6 +188,20 @@ SCHEMA_STANDARDS_REGISTRY: dict[str, SchemaStandardSpec] = {
             "Column Type Consistency Rule: Data rows SHOULD maintain consistent inferred scalar types (`integer`, `number`, `boolean`, `string`) per column.",
         ),
     ),
+    "WIT": SchemaStandardSpec(
+        format_id="WIT",
+        name="WebAssembly Interface Types (WIT)",
+        organizing_body="Bytecode Alliance / WebAssembly Component Model",
+        standard_id="WebAssembly Component Model WIT Specification",
+        spec_url="https://component-model.bytecodealliance.org/design/wit.html",
+        media_types=("text/x-wit", "application/wasm-wit"),
+        file_extensions=(".wit",),
+        structural_rules=(
+            "WIT Identifier Rule: Identifiers for packages, interfaces, types, and record fields MUST use lowercase kebab-case (`[a-z][a-z0-9-]*(?:-[a-z0-9]+)*`).",
+            "WIT Definition Rule: Document MUST define at least one `interface`, `world`, `record`, `variant`, `enum`, or `flags` block with balanced braces.",
+            "WIT Record Field Uniqueness Rule: Each `record` MUST declare unique field names with valid WIT primitive or composite types (`bool`, `s8..s64`, `u8..u64`, `f32`, `f64`, `char`, `string`, `list<T>`, `option<T>`, `result<T, E>`, `tuple<...>`).",
+        ),
+    ),
 }
 
 _FORMAT_ALIASES: dict[str, str] = {
@@ -216,6 +231,9 @@ _FORMAT_ALIASES: dict[str, str] = {
     "ZOD": "TYPESCRIPT",
     "CSV": "CSV",
     "RFC4180": "CSV",
+    "WIT": "WIT",
+    "WASM_WIT": "WIT",
+    "COMPONENT_MODEL": "WIT",
 }
 
 _VALID_JSON_SCHEMA_TYPES = {"object", "array", "string", "integer", "number", "boolean", "null"}
@@ -246,7 +264,7 @@ def load_schema_source(source: str | Path) -> tuple[str, str | None]:
 
 
 def detect_schema_format(source: str | Path, format_id: str | None = None) -> str:
-    """Auto-detect or normalize the canonical schema format ID (`JSON_SCHEMA`, `OPENAPI`, `PYDANTIC`, `SQL_DDL`, `PROTOBUF`, `TYPESCRIPT`, `CSV`)."""
+    """Auto-detect or normalize the canonical schema format ID (`JSON_SCHEMA`, `OPENAPI`, `PYDANTIC`, `SQL_DDL`, `PROTOBUF`, `TYPESCRIPT`, `CSV`, `WIT`)."""
     if format_id:
         spec = get_standard_spec(format_id)
         if spec is not None:
@@ -272,6 +290,8 @@ def detect_schema_format(source: str | Path, format_id: str | None = None) -> st
             return "TYPESCRIPT"
         if lower_path.endswith(".csv"):
             return "CSV"
+        if lower_path.endswith(".wit"):
+            return "WIT"
 
     stripped = raw_text.strip()
     if stripped.startswith("{"):
@@ -283,6 +303,22 @@ def detect_schema_format(source: str | Path, format_id: str | None = None) -> st
                 return "JSON_SCHEMA"
         except json.JSONDecodeError:
             return "JSON_SCHEMA"
+
+    if (
+        re.search(r"^\s*package\s+[a-z0-9-]+:[a-z0-9-]+", stripped, flags=re.MULTILINE)
+        or re.search(r"\b(?:interface|world|record|variant|flags)\s+[a-zA-Z0-9_-]+\s*\{", stripped)
+    ) and not re.search(r"\b(?:export\s+)?interface\s+[A-Za-z_][A-Za-z0-9_]*\s*\{[^}]*;", stripped, flags=re.DOTALL):
+        # Differentiate WIT interface/record from TypeScript interface (TS uses ';' or 'export interface' or PascalCase with TS types)
+        has_wit_markers = (
+            re.search(r"\bpackage\s+[a-z0-9-]+:[a-z0-9-]+", stripped)
+            or re.search(r"\b(?:record|variant|flags|world)\s+[a-zA-Z0-9_-]+\s*\{", stripped)
+            or (
+                re.search(r"^\s*interface\s+[a-z][a-z0-9-]*\s*\{", stripped, flags=re.MULTILINE)
+                and "export " not in stripped
+            )
+        )
+        if has_wit_markers:
+            return "WIT"
 
     if re.search(r'\bsyntax\s*=\s*["\']proto[23]["\']\s*;', stripped) or re.search(
         r"\bmessage\s+[A-Za-z_][A-Za-z0-9_]*\s*\{", stripped
@@ -422,7 +458,7 @@ def _validate_json_schema_object(
                 SchemaFinding(
                     code="JSON_SCHEMA_INVALID_PROPERTIES",
                     severity="error",
-                    clause="Draft 2020-12 Clause 10.3.1.2",
+                    clause="Draft 2020-12 Clause 10.3.1.2",  # bento-guard: allow  (JSON-Schema clause number, not an IP)
                     path=f"{path}.properties",
                     message="`properties` MUST be a JSON object mapping field names to schema objects.",
                 )
@@ -436,7 +472,7 @@ def _validate_json_schema_object(
                     SchemaFinding(
                         code="JSON_SCHEMA_MISSING_ADDITIONAL_PROPERTIES",
                         severity="info",
-                        clause="Draft 2020-12 Clause 10.3.2.3",
+                        clause="Draft 2020-12 Clause 10.3.2.3",  # bento-guard: allow  (JSON-Schema clause number, not an IP)
                         path=f"{path}.additionalProperties",
                         message=f"Object schema '{title}' does not explicitly specify `additionalProperties`.",
                         remediation="Set `\"additionalProperties\": false` to disallow unexpected fields.",
@@ -448,7 +484,7 @@ def _validate_json_schema_object(
                         SchemaFinding(
                             code="JSON_SCHEMA_INVALID_PROPERTY_SCHEMA",
                             severity="error",
-                            clause="Draft 2020-12 Clause 10.3.1.2",
+                            clause="Draft 2020-12 Clause 10.3.1.2",  # bento-guard: allow  (JSON-Schema clause number, not an IP)
                             path=f"{path}.properties.{prop_name}",
                             message=f"Property '{prop_name}' schema must be a JSON object.",
                         )
@@ -1158,6 +1194,34 @@ def _validate_sql_ddl(raw_text: str, sample_queries: list[str] | None = None) ->
     )
 
 
+def _extract_proto_messages(raw_text: str) -> list[tuple[str, str]]:
+    """Extract `(message_name, body)` pairs using balanced braces so `oneof { ... }` blocks stay intact."""
+    messages: list[tuple[str, str]] = []
+    header_re = re.compile(r"\bmessage\s+([A-Za-z_][A-Za-z0-9_]*)\s*\{")
+    pos = 0
+    while True:
+        match = header_re.search(raw_text, pos)
+        if not match:
+            break
+        msg_name = match.group(1)
+        brace_start = match.end()
+        depth = 1
+        idx = brace_start
+        while idx < len(raw_text) and depth > 0:
+            ch = raw_text[idx]
+            if ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+            idx += 1
+        if depth == 0:
+            messages.append((msg_name, raw_text[brace_start : idx - 1]))
+            pos = idx
+        else:
+            break
+    return messages
+
+
 def _validate_protobuf(raw_text: str) -> SchemaValidationReport:
     spec = SCHEMA_STANDARDS_REGISTRY["PROTOBUF"]
     findings: list[SchemaFinding] = []
@@ -1186,8 +1250,7 @@ def _validate_protobuf(raw_text: str) -> SchemaValidationReport:
             )
         )
 
-    msg_pattern = re.compile(r"\bmessage\s+([A-Za-z_][A-Za-z0-9_]*)\s*\{([^}]*)\}", re.MULTILINE | re.DOTALL)
-    messages = msg_pattern.findall(raw_text)
+    messages = _extract_proto_messages(raw_text)
     if not messages:
         findings.append(
             SchemaFinding(
@@ -1218,7 +1281,7 @@ def _validate_protobuf(raw_text: str) -> SchemaValidationReport:
         seen_names: set[str] = set()
         for raw_line in body.splitlines():
             line = re.sub(r"//.*$", "", raw_line).strip()
-            if not line or line.startswith(("reserved ", "option ", "enum ", "oneof ")):
+            if not line or line == "}" or line.startswith(("reserved ", "option ", "enum ", "oneof ")):
                 continue
             m = field_line_re.match(line)
             if not m:
@@ -1547,6 +1610,405 @@ def _validate_csv(raw_text: str) -> SchemaValidationReport:
     )
 
 
+_WIT_KEBAB_RE = re.compile(r"^[a-z][a-z0-9-]*(?:-[a-z0-9]+)*$")
+_WIT_RESERVED_KEYWORDS: frozenset[str] = frozenset(
+    {
+        "use",
+        "type",
+        "func",
+        "u8",
+        "u16",
+        "u32",
+        "u64",
+        "s8",
+        "s16",
+        "s32",
+        "s64",
+        "f32",
+        "f64",
+        "char",
+        "resource",
+        "record",
+        "enum",
+        "flags",
+        "variant",
+        "static",
+        "interface",
+        "world",
+        "package",
+        "export",
+        "import",
+        "include",
+        "with",
+        "as",
+        "from",
+        "tuple",
+        "list",
+        "option",
+        "result",
+        "own",
+        "borrow",
+        "future",
+        "stream",
+        "error-context",
+        "string",
+        "bool",
+        "constructor",
+        "async",
+    }
+)
+_WIT_PRIMITIVES = {
+    "bool",
+    "u8",
+    "u16",
+    "u32",
+    "u64",
+    "s8",
+    "s16",
+    "s32",
+    "s64",
+    "f32",
+    "f64",
+    "char",
+    "string",
+}
+
+
+def _check_wit_identifier(ident: str) -> str | None:
+    """Return finding code if `ident` is invalid or an unescaped WIT reserved keyword, else None."""
+    if ident.startswith("%"):
+        bare = ident[1:]
+        if not _WIT_KEBAB_RE.match(bare):
+            return "WIT_INVALID_IDENTIFIER"
+        return None
+    if ident in _WIT_RESERVED_KEYWORDS:
+        return "WIT_RESERVED_KEYWORD"
+    if not _WIT_KEBAB_RE.match(ident):
+        return "WIT_INVALID_IDENTIFIER"
+    return None
+
+
+def _strip_wit_comments(raw_text: str) -> str:
+    no_block = re.sub(r"/\*.*?\*/", "", raw_text, flags=re.DOTALL)
+    return re.sub(r"//.*$", "", no_block, flags=re.MULTILINE)
+
+
+def _is_valid_wit_type(type_expr: str, known_types: set[str]) -> bool:
+    t = type_expr.strip()
+    if not t:
+        return False
+    if t in _WIT_PRIMITIVES or t in known_types:
+        return True
+    for prefix in ("list<", "option<", "borrow<", "own<"):
+        if t.startswith(prefix) and t.endswith(">"):
+            inner = t[len(prefix) : -1].strip()
+            return _is_valid_wit_type(inner, known_types)
+    if t.startswith("tuple<") and t.endswith(">"):
+        inner = t[6:-1].strip()
+        parts = _split_wit_top_level(inner, ",")
+        return bool(parts) and all(_is_valid_wit_type(p, known_types) for p in parts)
+    if t.startswith("result<") and t.endswith(">"):
+        inner = t[7:-1].strip()
+        parts = _split_wit_top_level(inner, ",")
+        return 1 <= len(parts) <= 2 and all(p == "_" or _is_valid_wit_type(p, known_types) for p in parts)
+    if t == "result":
+        return True
+    return False
+
+
+def _split_wit_top_level(text: str, sep: str) -> list[str]:
+    parts: list[str] = []
+    depth = 0
+    current: list[str] = []
+    for ch in text:
+        if ch == "<":
+            depth += 1
+        elif ch == ">":
+            depth = max(0, depth - 1)
+        if ch == sep and depth == 0:
+            item = "".join(current).strip()
+            if item:
+                parts.append(item)
+            current = []
+        else:
+            current.append(ch)
+    tail = "".join(current).strip()
+    if tail:
+        parts.append(tail)
+    return parts
+
+
+def _validate_wit(raw_text: str) -> SchemaValidationReport:
+    spec = SCHEMA_STANDARDS_REGISTRY["WIT"]
+    findings: list[SchemaFinding] = []
+    cleaned = _strip_wit_comments(raw_text)
+
+    if cleaned.count("{") != cleaned.count("}"):
+        findings.append(
+            SchemaFinding(
+                code="WIT_UNBALANCED_BRACES",
+                severity="error",
+                clause="WIT Definition Rule",
+                path="$",
+                message="Unbalanced `{` / `}` braces in WIT document.",
+            )
+        )
+
+    pkg_match = re.search(r"\bpackage\s+([^;\n]+);", cleaned)
+    if not pkg_match:
+        findings.append(
+            SchemaFinding(
+                code="WIT_MISSING_PACKAGE",
+                severity="warning",
+                clause="WIT Identifier Rule",
+                path="$.package",
+                message="WIT document does not declare a `package namespace:name;` header.",
+                remediation="Add `package tanukura:spec@0.1.0;` at the top of the `.wit` file.",
+            )
+        )
+    else:
+        pkg_decl = pkg_match.group(1).strip()
+        if not re.match(r"^[a-z][a-z0-9-]*:[a-z][a-z0-9-]*(?:@[0-9]+\.[0-9]+\.[0-9]+(?:-[a-z0-9.]+)?)?$", pkg_decl):
+            findings.append(
+                SchemaFinding(
+                    code="WIT_INVALID_PACKAGE_SYNTAX",
+                    severity="error",
+                    clause="WIT Identifier Rule",
+                    path="$.package",
+                    message=f"Invalid WIT package declaration `{pkg_decl}` (expected `namespace:name[@semver]`).",
+                )
+            )
+
+    record_re = re.compile(r"\brecord\s+(%?[A-Za-z0-9_-]+)\s*\{([^}]*)\}", re.MULTILINE | re.DOTALL)
+    enum_re = re.compile(r"\b(?:enum|flags)\s+(%?[A-Za-z0-9_-]+)\s*\{([^}]*)\}", re.MULTILINE | re.DOTALL)
+    variant_re = re.compile(r"\bvariant\s+(%?[A-Za-z0-9_-]+)\s*\{([^}]*)\}", re.MULTILINE | re.DOTALL)
+    block_re = re.compile(r"\b(?:interface|world)\s+(%?[A-Za-z0-9_-]+)\s*\{", re.MULTILINE)
+
+    records = record_re.findall(cleaned)
+    enums = enum_re.findall(cleaned)
+    variants = variant_re.findall(cleaned)
+    blocks = block_re.findall(cleaned)
+
+    if not records and not enums and not variants and not blocks:
+        findings.append(
+            SchemaFinding(
+                code="WIT_NO_DEFINITIONS_FOUND",
+                severity="error",
+                clause="WIT Definition Rule",
+                path="$",
+                message="No WIT `interface`, `world`, `record`, `enum`, `variant`, or `flags` definitions found.",
+            )
+        )
+        return SchemaValidationReport(
+            format_id=spec.format_id,
+            standard_id=spec.standard_id,
+            organizing_body=spec.organizing_body,
+            valid=False,
+            findings=findings,
+        )
+
+    known_types = {name for name, _ in records} | {name for name, _ in enums} | {name for name, _ in variants}
+    entities: list[str] = []
+    total_fields = 0
+
+    for bname in blocks:
+        err_code = _check_wit_identifier(bname)
+        if err_code == "WIT_RESERVED_KEYWORD":
+            findings.append(
+                SchemaFinding(
+                    code="WIT_RESERVED_KEYWORD",
+                    severity="error",
+                    clause="WIT Reserved Keyword Rule",
+                    path=bname,
+                    message=f"WIT interface/world identifier '{bname}' is a reserved keyword; escape it as '%{bname}'.",
+                    remediation=f"Use '%{bname}'.",
+                )
+            )
+        elif err_code:
+            findings.append(
+                SchemaFinding(
+                    code="WIT_INVALID_IDENTIFIER",
+                    severity="error",
+                    clause="WIT Identifier Rule",
+                    path=bname,
+                    message=f"WIT interface/world identifier '{bname}' must be lowercase kebab-case.",
+                )
+            )
+
+    for rec_name, body in records:
+        entities.append(rec_name)
+        rec_err = _check_wit_identifier(rec_name)
+        if rec_err == "WIT_RESERVED_KEYWORD":
+            findings.append(
+                SchemaFinding(
+                    code="WIT_RESERVED_KEYWORD",
+                    severity="error",
+                    clause="WIT Reserved Keyword Rule",
+                    path=rec_name,
+                    message=f"WIT record name '{rec_name}' is a reserved keyword; escape it as '%{rec_name}'.",
+                    remediation=f"Use '%{rec_name}'.",
+                )
+            )
+        elif rec_err:
+            findings.append(
+                SchemaFinding(
+                    code="WIT_INVALID_IDENTIFIER",
+                    severity="error",
+                    clause="WIT Identifier Rule",
+                    path=rec_name,
+                    message=f"WIT record name '{rec_name}' must be lowercase kebab-case.",
+                )
+            )
+        seen_fields: set[str] = set()
+        for entry in _split_wit_top_level(body.replace("\n", " "), ","):
+            if not entry:
+                continue
+            if ":" not in entry:
+                findings.append(
+                    SchemaFinding(
+                        code="WIT_MALFORMED_FIELD",
+                        severity="error",
+                        clause="WIT Record Field Uniqueness Rule",
+                        path=rec_name,
+                        message=f"Malformed WIT record field `{entry}` in record '{rec_name}'.",
+                    )
+                )
+                continue
+            fname_raw, ftype_raw = entry.split(":", 1)
+            fname = fname_raw.strip()
+            ftype = ftype_raw.strip()
+            total_fields += 1
+            fld_err = _check_wit_identifier(fname)
+            if fld_err == "WIT_RESERVED_KEYWORD":
+                findings.append(
+                    SchemaFinding(
+                        code="WIT_RESERVED_KEYWORD",
+                        severity="error",
+                        clause="WIT Reserved Keyword Rule",
+                        path=f"{rec_name}.{fname}",
+                        message=f"WIT field '{fname}' in record '{rec_name}' is a reserved keyword; escape it as '%{fname}'.",
+                        remediation=f"Use '%{fname}'.",
+                    )
+                )
+            elif fld_err:
+                findings.append(
+                    SchemaFinding(
+                        code="WIT_INVALID_IDENTIFIER",
+                        severity="error",
+                        clause="WIT Identifier Rule",
+                        path=f"{rec_name}.{fname}",
+                        message=f"WIT field '{fname}' in record '{rec_name}' must be lowercase kebab-case.",
+                    )
+                )
+            if fname in seen_fields:
+                findings.append(
+                    SchemaFinding(
+                        code="WIT_DUPLICATE_FIELD",
+                        severity="error",
+                        clause="WIT Record Field Uniqueness Rule",
+                        path=f"{rec_name}.{fname}",
+                        message=f"Duplicate field '{fname}' in WIT record '{rec_name}'.",
+                    )
+                )
+            seen_fields.add(fname)
+            if not _is_valid_wit_type(ftype, known_types):
+                findings.append(
+                    SchemaFinding(
+                        code="WIT_INVALID_TYPE",
+                        severity="error",
+                        clause="WIT Record Field Uniqueness Rule",
+                        path=f"{rec_name}.{fname}",
+                        message=f"Unknown or invalid WIT type '{ftype}' on field '{rec_name}.{fname}'.",
+                    )
+                )
+
+    for ename, body in enums + variants:
+        e_err = _check_wit_identifier(ename)
+        if e_err == "WIT_RESERVED_KEYWORD":
+            findings.append(
+                SchemaFinding(
+                    code="WIT_RESERVED_KEYWORD",
+                    severity="error",
+                    clause="WIT Reserved Keyword Rule",
+                    path=ename,
+                    message=f"WIT type identifier '{ename}' is a reserved keyword; escape it as '%{ename}'.",
+                    remediation=f"Use '%{ename}'.",
+                )
+            )
+        elif e_err:
+            findings.append(
+                SchemaFinding(
+                    code="WIT_INVALID_IDENTIFIER",
+                    severity="error",
+                    clause="WIT Identifier Rule",
+                    path=ename,
+                    message=f"WIT type identifier '{ename}' must be lowercase kebab-case.",
+                )
+            )
+        seen_cases: set[str] = set()
+        for item in _split_wit_top_level(body.replace("\n", " "), ","):
+            case_name = item.split("(", 1)[0].strip()
+            if not case_name:
+                continue
+            c_err = _check_wit_identifier(case_name)
+            if c_err == "WIT_RESERVED_KEYWORD":
+                findings.append(
+                    SchemaFinding(
+                        code="WIT_RESERVED_KEYWORD",
+                        severity="error",
+                        clause="WIT Reserved Keyword Rule",
+                        path=f"{ename}.{case_name}",
+                        message=f"WIT case '{case_name}' in '{ename}' is a reserved keyword; escape it as '%{case_name}'.",
+                    )
+                )
+            elif c_err:
+                findings.append(
+                    SchemaFinding(
+                        code="WIT_INVALID_IDENTIFIER",
+                        severity="error",
+                        clause="WIT Identifier Rule",
+                        path=f"{ename}.{case_name}",
+                        message=f"WIT case '{case_name}' in '{ename}' must be lowercase kebab-case.",
+                    )
+                )
+            if "(" in item and item.rstrip().endswith(")"):
+                payload_type = item[item.index("(") + 1 : item.rindex(")")].strip()
+                if payload_type and not _is_valid_wit_type(payload_type, known_types):
+                    findings.append(
+                        SchemaFinding(
+                            code="WIT_INVALID_TYPE",
+                            severity="error",
+                            clause="WIT Variant Payload Rule",
+                            path=f"{ename}.{case_name}",
+                            message=f"Unknown or invalid WIT payload type '{payload_type}' in variant '{ename}.{case_name}'.",
+                        )
+                    )
+            if case_name in seen_cases:
+                findings.append(
+                    SchemaFinding(
+                        code="WIT_DUPLICATE_CASE",
+                        severity="error",
+                        clause="WIT Identifier Rule",
+                        path=f"{ename}.{case_name}",
+                        message=f"Duplicate case '{case_name}' in WIT type '{ename}'.",
+                    )
+                )
+            seen_cases.add(case_name)
+
+    has_errors = any(f.severity == "error" for f in findings)
+    return SchemaValidationReport(
+        format_id=spec.format_id,
+        standard_id=spec.standard_id,
+        organizing_body=spec.organizing_body,
+        valid=not has_errors,
+        entity_count=len(entities),
+        field_count=total_fields,
+        entities=entities,
+        findings=findings,
+        metadata={"interfaces": blocks, "records": [r[0] for r in records]},
+    )
+
+
 def validate_schema(
     source: str | Path,
     format_id: str | None = None,
@@ -1571,6 +2033,8 @@ def validate_schema(
         return _validate_typescript(raw_text)
     if resolved_format == "CSV":
         return _validate_csv(raw_text)
+    if resolved_format == "WIT":
+        return _validate_wit(raw_text)
 
     raise ValueError(f"Unsupported format '{resolved_format}'.")
 

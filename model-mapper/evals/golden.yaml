@@ -1,0 +1,42 @@
+apiVersion: tanukura.dev/v1
+kind: GoldenEvalSuite
+metadata:
+  cartridge_id: model-mapper
+  suite_version: 0.1.0
+# Cases execute through `bento eval` against the native `tanukura-wire/v1` worker (`python -m model_mapper serve-worker`).
+# Suite-wide statistical bounds, read by `bento eval --certify` (Wilson lower bound + flake ceiling).
+trials_per_case: 40
+min_wilson_lower_bound: 0.90
+max_flake_rate: 0.03
+methodology:
+  deterministic_cases:
+    trials_per_case: 1
+  stochastic_llm_cases:
+    trials_per_case: 40
+    pinned_temperature: 0.0
+    pinned_seed: 42
+    confidence_level: 0.95
+    min_wilson_lower_bound: 0.90
+    max_flake_rate: 0.03
+slos:
+  max_p95_latency_ms: 4500
+  max_p99_latency_ms: 7000
+  require_snap_off_parity: true
+cases:
+  - id: ping-healthy
+    category: protocol
+    stochastic: false
+    input:
+      operation: bento.worker.ping
+    assertions:
+      - type: json_path_equals
+        path: "$.status"
+        expected: HEALTHY
+  - id: list-models-declared
+    category: capability
+    stochastic: false
+    input:
+      operation: tanukura.vault.v1/list_models
+    assertions:
+      - type: json_path_exists
+        path: "$.ok"

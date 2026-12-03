@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import ast
 import csv
+import hashlib
 import io
 import json
 import re
@@ -16,6 +17,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from schema_smith.standards import (
+    _extract_proto_messages,
     detect_schema_format,
     get_standard_spec,
     load_schema_source,
@@ -56,6 +58,10 @@ class CanonicalField(BaseModel):
         default=None, description="Target entity name for object reference or foreign key."
     )
     ref_field: str | None = Field(default=None, description="Target column/field for SQL foreign keys.")
+    union_refs: list[str] = Field(
+        default_factory=list,
+        description="Union target entity names when a field accepts multiple $ref types.",
+    )
     field_number: int | None = Field(default=None, description="Protobuf field tag number (`1..536870911`).")
     constraints: dict[str, Any] = Field(default_factory=dict, description="Additional bounds/format constraints.")
 
@@ -149,6 +155,71 @@ def _to_pascal_case(name: str) -> str:
     if not parts:
         return "Entity"
     return "".join(p[:1].upper() + p[1:] for p in parts)
+
+
+_WIT_RESERVED_KEYWORDS: frozenset[str] = frozenset(
+    {
+        "use",
+        "type",
+        "func",
+        "u8",
+        "u16",
+        "u32",
+        "u64",
+        "s8",
+        "s16",
+        "s32",
+        "s64",
+        "f32",
+        "f64",
+        "char",
+        "resource",
+        "record",
+        "enum",
+        "flags",
+        "variant",
+        "static",
+        "interface",
+        "world",
+        "package",
+        "export",
+        "import",
+        "include",
+        "with",
+        "as",
+        "from",
+        "tuple",
+        "list",
+        "option",
+        "result",
+        "own",
+        "borrow",
+        "future",
+        "stream",
+        "error-context",
+        "string",
+        "bool",
+        "constructor",
+        "async",
+    }
+)
+
+
+def _to_kebab_case(name: str, fallback: str = "item") -> str:
+    snake = _to_snake_case(name)
+    kebab = re.sub(r"-+", "-", snake.replace("_", "-")).strip("-")
+    if not kebab:
+        return fallback
+    if not kebab[0].isalpha():
+        kebab = f"x-{kebab}"
+    return kebab
+
+
+def _to_wit_ident(name: str, fallback: str = "item") -> str:
+    kebab = _to_kebab_case(name, fallback=fallback)
+    if kebab in _WIT_RESERVED_KEYWORDS:
+        return f"%{kebab}"
+    return kebab
 
 
 def _singularize(word: str) -> str:
@@ -250,10 +321,12 @@ def _parse_json_schema_props(
     entity_name: str,
     schema_obj: dict[str, Any],
     known_entities: set[str],
+    defs: dict[str, Any] | None = None,
 ) -> CanonicalEntity:
     props = schema_obj.get("properties") or {}
     req_set = set(schema_obj.get("required") or [])
     fields: list[CanonicalField] = []
+    all_defs = defs or {}
 
     for idx, (fname, fschema) in enumerate(props.items(), start=1):
         if not isinstance(fschema, dict):
@@ -267,41 +340,74 @@ def _parse_json_schema_props(
         else:
             raw_type_str = str(raw_type)
 
-        if "anyOf" in fschema and isinstance(fschema["anyOf"], list):
-            types_in_any = []
-            ref_in_any = None
+        resolved_ref: str | None = None
+        union_refs: list[str] = []
+        array_branch: dict[str, Any] | None = None
+        if "$ref" in fschema:
+            resolved_ref = str(fschema["$ref"]).split("/")[-1]
+        elif "anyOf" in fschema and isinstance(fschema["anyOf"], list):
+            types_in_any: list[str] = []
+            refs_in_any: list[str] = []
             for branch in fschema["anyOf"]:
                 if isinstance(branch, dict):
                     if branch.get("type") == "null":
                         nullable = True
                     elif "$ref" in branch:
-                        ref_in_any = str(branch["$ref"]).split("/")[-1]
+                        refs_in_any.append(str(branch["$ref"]).split("/")[-1])
+                    elif branch.get("type") == "array":
+                        array_branch = branch
+                        types_in_any.append("array")
                     elif "type" in branch:
                         types_in_any.append(str(branch["type"]))
-            if ref_in_any:
-                raw_type_str = ref_in_any
+            if len(refs_in_any) > 1:
+                union_refs = refs_in_any
+            elif len(refs_in_any) == 1:
+                resolved_ref = refs_in_any[0]
             elif types_in_any:
                 raw_type_str = types_in_any[0]
 
         ref_target: str | None = None
-        if "$ref" in fschema:
-            ref_target = str(fschema["$ref"]).split("/")[-1]
+        if union_refs:
             c_type: CanonicalScalarType = "object"
-            raw_type_str = ref_target
+            raw_type_str = " | ".join(union_refs)
+        elif resolved_ref is not None:
+            if resolved_ref in known_entities:
+                ref_target = resolved_ref
+                c_type = "object"
+                raw_type_str = resolved_ref
+            elif resolved_ref in all_defs and isinstance(all_defs[resolved_ref], dict):
+                def_target = all_defs[resolved_ref]
+                def_type = str(def_target.get("type") or "string")
+                c_type = _normalize_scalar_type(def_type, def_target.get("format"))
+                raw_type_str = def_type
+            else:
+                ref_target = resolved_ref
+                c_type = "object"
+                raw_type_str = resolved_ref
         elif raw_type_str in known_entities:
             ref_target = raw_type_str
             c_type = "object"
         else:
             c_type = _normalize_scalar_type(raw_type_str, fschema.get("format"))
 
+        effective_items = fschema.get("items")
+        if not isinstance(effective_items, dict) and isinstance(array_branch, dict):
+            effective_items = array_branch.get("items")
+
         items_type: str | None = None
-        if c_type == "array" and isinstance(fschema.get("items"), dict):
-            items_obj = fschema["items"]
-            if "$ref" in items_obj:
-                items_type = str(items_obj["$ref"]).split("/")[-1]
-                ref_target = items_type
+        if c_type == "array" and isinstance(effective_items, dict):
+            if "$ref" in effective_items:
+                item_ref = str(effective_items["$ref"]).split("/")[-1]
+                if item_ref in known_entities:
+                    items_type = item_ref
+                    ref_target = item_ref
+                elif item_ref in all_defs and isinstance(all_defs[item_ref], dict):
+                    items_type = str(all_defs[item_ref].get("type", "string"))
+                else:
+                    items_type = item_ref
+                    ref_target = item_ref
             else:
-                items_type = str(items_obj.get("type", "string"))
+                items_type = str(effective_items.get("type", "string"))
 
         if fschema.get("x-ref-entity"):
             ref_target = str(fschema["x-ref-entity"])
@@ -328,6 +434,7 @@ def _parse_json_schema_props(
                 items_type=items_type,
                 ref_entity=ref_target,
                 ref_field="id" if ref_target else None,
+                union_refs=union_refs,
                 field_number=idx,
                 constraints=constraints,
             )
@@ -343,7 +450,9 @@ def _parse_json_schema_props(
 def _parse_json_schema_to_ir(raw_text: str) -> CanonicalSchemaGraph:
     data = json.loads(raw_text)
     defs = data.get("$defs") or data.get("definitions") or {}
-    known_entities: set[str] = set(defs.keys())
+    known_entities: set[str] = {
+        k for k, v in defs.items() if isinstance(v, dict) and ("properties" in v or v.get("type") == "object")
+    }
     root_title = str(data.get("title") or "RootEntity")
     if "properties" in data:
         known_entities.add(root_title)
@@ -351,11 +460,11 @@ def _parse_json_schema_to_ir(raw_text: str) -> CanonicalSchemaGraph:
     entities: list[CanonicalEntity] = []
     for def_name, def_schema in defs.items():
         if isinstance(def_schema, dict) and ("properties" in def_schema or def_schema.get("type") == "object"):
-            entities.append(_parse_json_schema_props(def_name, def_schema, known_entities))
+            entities.append(_parse_json_schema_props(def_name, def_schema, known_entities, defs=defs))
 
     if "properties" in data and isinstance(data["properties"], dict):
         if not any(e.name == root_title for e in entities):
-            entities.insert(0, _parse_json_schema_props(root_title, data, known_entities))
+            entities.insert(0, _parse_json_schema_props(root_title, data, known_entities, defs=defs))
 
     return CanonicalSchemaGraph(
         title=root_title,
@@ -632,8 +741,7 @@ def _parse_sql_ddl_to_ir(raw_text: str) -> CanonicalSchemaGraph:
 
 
 def _parse_protobuf_to_ir(raw_text: str) -> CanonicalSchemaGraph:
-    msg_pattern = re.compile(r"\bmessage\s+([A-Za-z_][A-Za-z0-9_]*)\s*\{([^}]*)\}", re.MULTILINE | re.DOTALL)
-    messages = msg_pattern.findall(raw_text)
+    messages = _extract_proto_messages(raw_text)
     known_messages = {m[0] for m in messages}
 
     field_line_re = re.compile(
@@ -643,9 +751,16 @@ def _parse_protobuf_to_ir(raw_text: str) -> CanonicalSchemaGraph:
     entities: list[CanonicalEntity] = []
     for msg_name, body in messages:
         fields: list[CanonicalField] = []
+        in_oneof = False
         for raw_line in body.splitlines():
             line = re.sub(r"//.*$", "", raw_line).strip()
             if not line:
+                continue
+            if line.startswith("oneof ") and line.endswith("{"):
+                in_oneof = True
+                continue
+            if line == "}":
+                in_oneof = False
                 continue
             m = field_line_re.match(line)
             if not m:
@@ -653,7 +768,7 @@ def _parse_protobuf_to_ir(raw_text: str) -> CanonicalSchemaGraph:
             modifier, ptype, fname, tag_str = m.groups()
             tag = int(tag_str)
             is_repeated = modifier == "repeated"
-            is_optional = modifier == "optional"
+            is_optional = modifier == "optional" or in_oneof
 
             ref_entity: str | None = None
             items_type: str | None = None
@@ -735,17 +850,22 @@ def _parse_typescript_to_ir(raw_text: str) -> CanonicalSchemaGraph:
             is_optional = qmark == "?"
             nullable = is_optional
             clean_type = prop_type.strip()
+            union_refs: list[str] = []
             if "|" in clean_type:
                 parts = [p.strip() for p in clean_type.split("|")]
                 if "null" in parts or "undefined" in parts:
                     nullable = True
                     parts = [p for p in parts if p not in ("null", "undefined")]
-                    clean_type = parts[0] if parts else "string"
+                if len(parts) > 1 and all(p in known_names for p in parts):
+                    union_refs = list(parts)
+                clean_type = parts[0] if parts else "string"
 
             items_type: str | None = None
             ref_entity: str | None = None
-            if clean_type.endswith("[]"):
-                c_type: CanonicalScalarType = "array"
+            if union_refs:
+                c_type: CanonicalScalarType = "object"
+            elif clean_type.endswith("[]"):
+                c_type = "array"
                 items_type = clean_type[:-2].strip()
                 if items_type in known_names:
                     ref_entity = items_type
@@ -760,7 +880,7 @@ def _parse_typescript_to_ir(raw_text: str) -> CanonicalSchemaGraph:
             else:
                 c_type = _normalize_scalar_type(clean_type)
 
-            if ref_entity is None and prop_name.endswith("_id") and prop_name != "id":
+            if not union_refs and ref_entity is None and prop_name.endswith("_id") and prop_name != "id":
                 cand = prop_name[:-3]
                 for kn in known_names:
                     if _normalize_entity_name(kn) == _normalize_entity_name(cand):
@@ -781,6 +901,7 @@ def _parse_typescript_to_ir(raw_text: str) -> CanonicalSchemaGraph:
                     items_type=items_type,
                     ref_entity=ref_entity,
                     ref_field="id" if ref_entity else None,
+                    union_refs=union_refs,
                     field_number=idx,
                 )
             )
@@ -906,8 +1027,150 @@ def _parse_csv_to_ir(raw_text: str, entity_name: str = "CsvRecord") -> Canonical
     )
 
 
+def _parse_wit_type(
+    type_expr: str,
+    known_records: dict[str, str],
+) -> tuple[CanonicalScalarType, bool, bool, str | None, str | None]:
+    """Return `(canonical_type, required, nullable, items_type, ref_entity)` for a WIT type expression."""
+    t = type_expr.strip()
+    required = True
+    nullable = False
+    if t.startswith("option<") and t.endswith(">"):
+        required = False
+        nullable = True
+        t = t[7:-1].strip()
+
+    if t == "list<u8>":
+        return "bytes", required, nullable, None, None
+    if t.startswith("list<") and t.endswith(">"):
+        inner = t[5:-1].strip()
+        if inner in known_records:
+            target = known_records[inner]
+            return "array", required, nullable, target, target
+        inner_c, _, _, _, _ = _parse_wit_type(inner, known_records)
+        return "array", required, nullable, inner_c, None
+    if t in known_records:
+        target = known_records[t]
+        return "object", required, nullable, None, target
+    if t == "bool":
+        return "boolean", required, nullable, None, None
+    if t in ("u8", "u16", "u32", "u64", "s8", "s16", "s32", "s64"):
+        return "integer", required, nullable, None, None
+    if t in ("f32", "f64"):
+        return "number", required, nullable, None, None
+    if t in ("string", "char"):
+        return "string", required, nullable, None, None
+    if t.startswith(("tuple<", "result<")) or t == "result":
+        return "json", required, nullable, None, None
+    return "object", required, nullable, None, None
+
+
+def _parse_wit_to_ir(raw_text: str) -> CanonicalSchemaGraph:
+    no_block = re.sub(r"/\*.*?\*/", "", raw_text, flags=re.DOTALL)
+    cleaned = re.sub(r"//.*$", "", no_block, flags=re.MULTILINE)
+
+    title = "WitSchema"
+    version = "0.1.0"
+    pkg_match = re.search(
+        r"\bpackage\s+[a-z][a-z0-9-]*:([a-z][a-z0-9-]*)(?:@([0-9]+\.[0-9]+\.[0-9]+(?:-[a-z0-9.]+)?))?\s*;",
+        cleaned,
+    )
+    if pkg_match:
+        title = _to_pascal_case(pkg_match.group(1))
+        if pkg_match.group(2):
+            version = pkg_match.group(2)
+
+    record_re = re.compile(r"\brecord\s+(%?[A-Za-z0-9_-]+)\s*\{([^}]*)\}", re.MULTILINE | re.DOTALL)
+    variant_re = re.compile(r"\bvariant\s+(%?[A-Za-z0-9_-]+)\s*\{([^}]*)\}", re.MULTILINE | re.DOTALL)
+    records = record_re.findall(cleaned)
+    variants = variant_re.findall(cleaned)
+    known_records = {rname: _to_pascal_case(rname.lstrip("%")) for rname, _ in records}
+    known_variants: dict[str, list[str]] = {}
+    for vname, vbody in variants:
+        v_refs: list[str] = []
+        for item in vbody.replace("\n", " ").split(","):
+            item_s = item.strip()
+            if "(" in item_s and item_s.endswith(")"):
+                payload = item_s[item_s.index("(") + 1 : -1].strip()
+                if payload in known_records:
+                    v_refs.append(known_records[payload])
+        if v_refs:
+            known_variants[vname] = v_refs
+
+    entities: list[CanonicalEntity] = []
+    for rec_name, body in records:
+        ent_name = known_records[rec_name]
+        fields: list[CanonicalField] = []
+        # Split top-level comma-separated fields
+        entries: list[str] = []
+        depth = 0
+        cur: list[str] = []
+        for ch in body.replace("\n", " "):
+            if ch == "<":
+                depth += 1
+            elif ch == ">":
+                depth = max(0, depth - 1)
+            if ch == "," and depth == 0:
+                item = "".join(cur).strip()
+                if item:
+                    entries.append(item)
+                cur = []
+            else:
+                cur.append(ch)
+        tail = "".join(cur).strip()
+        if tail:
+            entries.append(tail)
+
+        for idx, entry in enumerate(entries, start=1):
+            if ":" not in entry:
+                continue
+            fname_raw, ftype_raw = entry.split(":", 1)
+            fname = _to_snake_case(fname_raw.strip().lstrip("%"))
+            ftype = ftype_raw.strip()
+            ftype_inner = ftype[7:-1].strip() if ftype.startswith("option<") and ftype.endswith(">") else ftype
+            union_refs = list(known_variants.get(ftype_inner, []))
+            c_type, is_req, is_null, items_type, ref_entity = _parse_wit_type(ftype, known_records)
+            if union_refs:
+                c_type = "object"
+                ref_entity = None
+            if not union_refs and ref_entity is None and fname.endswith("_id") and fname != "id":
+                cand = fname[:-3]
+                for target in known_records.values():
+                    if _normalize_entity_name(target) == _normalize_entity_name(cand):
+                        ref_entity = target
+                        break
+            is_pk = fname == "id" or fname == f"{_to_snake_case(ent_name)}_id"
+            fields.append(
+                CanonicalField(
+                    name=fname,
+                    canonical_type=c_type,
+                    original_type=ftype,
+                    required=is_req,
+                    nullable=is_null,
+                    primary_key=is_pk,
+                    unique=is_pk,
+                    indexed=is_pk or ref_entity is not None,
+                    items_type=items_type,
+                    ref_entity=ref_entity,
+                    ref_field="id" if ref_entity else None,
+                    union_refs=union_refs,
+                    field_number=idx,
+                )
+            )
+        entities.append(CanonicalEntity(name=ent_name, fields=fields))
+
+    if title == "WitSchema" and entities:
+        title = entities[0].name
+    return CanonicalSchemaGraph(
+        title=title,
+        version=version,
+        source_format="WIT",
+        entities=entities,
+    )
+
+
 def parse_schema(source: str | Path, format_id: str | None = None) -> CanonicalSchemaGraph:
-    """Parse any of the 7 supported schema formats into a unified `CanonicalSchemaGraph` IR."""
+    """Parse any of the 8 supported schema formats into a unified `CanonicalSchemaGraph` IR."""
     resolved_format = detect_schema_format(source, format_id)
     raw_text, path_str = load_schema_source(source)
 
@@ -926,6 +1189,8 @@ def parse_schema(source: str | Path, format_id: str | None = None) -> CanonicalS
     if resolved_format == "CSV":
         ent_name = _to_pascal_case(Path(path_str).stem) if path_str else "CsvRecord"
         return _parse_csv_to_ir(raw_text, entity_name=ent_name)
+    if resolved_format == "WIT":
+        return _parse_wit_to_ir(raw_text)
 
     raise ValueError(f"Unsupported schema format '{resolved_format}'.")
 
@@ -983,7 +1248,9 @@ def _emit_pydantic(graph: CanonicalSchemaGraph) -> str:
             continue
 
         for fld in ent.fields:
-            if fld.canonical_type == "array":
+            if fld.union_refs:
+                py_type = " | ".join(entity_pascal_map.get(r, _to_pascal_case(r)) for r in fld.union_refs)
+            elif fld.canonical_type == "array":
                 inner = fld.items_type or "str"
                 if inner in entity_pascal_map:
                     py_type = f"list[{entity_pascal_map[inner]}]"
@@ -1029,9 +1296,16 @@ def _canonical_field_to_json_schema(fld: CanonicalField) -> dict[str, Any]:
         "object": ("object", None),
     }
 
-    if fld.canonical_type == "object" and fld.ref_entity:
+    if fld.union_refs:
+        branches: list[dict[str, Any]] = [
+            {"$ref": f"#/$defs/{_to_pascal_case(r)}"} for r in fld.union_refs
+        ]
+        if fld.nullable:
+            branches.append({"type": "null"})
+        prop: dict[str, Any] = {"anyOf": branches}
+    elif fld.canonical_type == "object" and fld.ref_entity:
         ref_pascal = _to_pascal_case(fld.ref_entity)
-        prop: dict[str, Any] = {"$ref": f"#/$defs/{ref_pascal}"}
+        prop = {"$ref": f"#/$defs/{ref_pascal}"}
     else:
         js_type, js_fmt = type_map.get(fld.canonical_type, ("string", None))
         prop = {"type": [js_type, "null"] if fld.nullable else js_type}
@@ -1110,6 +1384,10 @@ def _emit_openapi(graph: CanonicalSchemaGraph) -> str:
                 prop["$ref"] = str(prop["$ref"]).replace("#/$defs/", "#/components/schemas/")
             if "items" in prop and isinstance(prop["items"], dict) and "$ref" in prop["items"]:
                 prop["items"]["$ref"] = str(prop["items"]["$ref"]).replace("#/$defs/", "#/components/schemas/")
+            if "anyOf" in prop and isinstance(prop["anyOf"], list):
+                for br in prop["anyOf"]:
+                    if isinstance(br, dict) and "$ref" in br:
+                        br["$ref"] = str(br["$ref"]).replace("#/$defs/", "#/components/schemas/")
             props[fld.name] = prop
             if fld.required:
                 req.append(fld.name)
@@ -1194,19 +1472,69 @@ _SQL_TYPE_MAP: dict[CanonicalScalarType, str] = {
 }
 
 
+_EXPLICIT_SQL_PK_NAMES: frozenset[str] = frozenset(
+    {
+        "id",
+        "vault_id",
+        "batch_id",
+        "anchor_id",
+        "approval_request_id",
+        "receipt_id",
+    }
+)
+
+
+def _choose_sql_pk_field(ent: CanonicalEntity) -> str | None:
+    """Return explicit identifier column name suitable for PRIMARY KEY, else None (synthesize `row_id`)."""
+    for f in ent.fields:
+        if f.primary_key and not f.union_refs and f.canonical_type in ("integer", "string", "uuid"):
+            if f.required or f.name == "id":
+                return f.name
+    for f in ent.fields:
+        if (
+            f.name in _EXPLICIT_SQL_PK_NAMES
+            and f.required
+            and not f.nullable
+            and not f.union_refs
+            and f.canonical_type in ("integer", "string", "uuid")
+        ):
+            return f.name
+    return None
+
+
 def _emit_sql_ddl(graph: CanonicalSchemaGraph) -> str:
     statements: list[str] = []
     index_statements: list[str] = []
 
+    table_cols: dict[str, set[str]] = {}
+    table_pk_col: dict[str, str] = {}
+    explicit_pks: dict[str, str | None] = {}
+    for ent in graph.entities:
+        tbl_name = _to_snake_case(ent.name)
+        existing_cols = {f.name for f in ent.fields}
+        explicit_pk = _choose_sql_pk_field(ent)
+        explicit_pks[tbl_name] = explicit_pk
+        if explicit_pk is not None:
+            table_cols[tbl_name] = existing_cols
+            table_pk_col[tbl_name] = explicit_pk
+        else:
+            synth_pk = "row_id" if "row_id" not in existing_cols else "_row_id"
+            table_cols[tbl_name] = existing_cols | {synth_pk}
+            table_pk_col[tbl_name] = synth_pk
+
     for ent in graph.entities:
         tbl_name = _to_snake_case(ent.name)
         col_lines: list[str] = []
-        has_pk = any(f.primary_key for f in ent.fields)
+        explicit_pk = explicit_pks[tbl_name]
 
-        for idx, fld in enumerate(ent.fields):
+        if explicit_pk is None:
+            synth_pk = table_pk_col[tbl_name]
+            col_lines.append(f"    {synth_pk} INTEGER PRIMARY KEY")
+
+        for fld in ent.fields:
             sql_type = _SQL_TYPE_MAP.get(fld.canonical_type, "TEXT")
             parts = [f"    {fld.name} {sql_type}"]
-            is_pk = fld.primary_key or (not has_pk and idx == 0 and fld.name == "id")
+            is_pk = fld.name == explicit_pk
             if is_pk:
                 parts.append("PRIMARY KEY")
             else:
@@ -1214,21 +1542,24 @@ def _emit_sql_ddl(graph: CanonicalSchemaGraph) -> str:
                     parts.append("NOT NULL")
                 if fld.unique:
                     parts.append("UNIQUE")
-            if fld.ref_entity and fld.canonical_type != "array":
+            if (
+                fld.ref_entity
+                and not fld.union_refs
+                and fld.canonical_type not in ("array", "object")
+            ):
                 target_tbl = _to_snake_case(fld.ref_entity)
-                target_col = fld.ref_field or "id"
-                parts.append(f"REFERENCES {target_tbl}({target_col})")
-                index_statements.append(
-                    f"CREATE INDEX IF NOT EXISTS idx_{tbl_name}_{fld.name} ON {tbl_name}({fld.name});"
-                )
+                if target_tbl in table_pk_col:
+                    cand_col = fld.ref_field or "id"
+                    target_col = cand_col if cand_col in table_cols[target_tbl] else table_pk_col[target_tbl]
+                    parts.append(f"REFERENCES {target_tbl}({target_col})")
+                    index_statements.append(
+                        f"CREATE INDEX IF NOT EXISTS idx_{tbl_name}_{fld.name} ON {tbl_name}({fld.name});"
+                    )
             elif fld.indexed and not is_pk:
                 index_statements.append(
                     f"CREATE INDEX IF NOT EXISTS idx_{tbl_name}_{fld.name} ON {tbl_name}({fld.name});"
                 )
             col_lines.append(" ".join(parts))
-
-        if not has_pk and not any("PRIMARY KEY" in ln for ln in col_lines) and ent.fields:
-            col_lines[0] += " PRIMARY KEY"
 
         cols_joined = ",\n".join(col_lines)
         statements.append(f"CREATE TABLE {tbl_name} (\n{cols_joined}\n) STRICT;")
@@ -1259,8 +1590,27 @@ def _emit_protobuf(graph: CanonicalSchemaGraph) -> str:
     for ent in graph.entities:
         msg_name = entity_pascal_map[ent.name]
         lines.append(f"message {msg_name} {{")
-        for idx, fld in enumerate(ent.fields, start=1):
-            tag = fld.field_number if (fld.field_number and not (19000 <= fld.field_number <= 19999)) else idx
+        next_tag = 1
+        for fld in ent.fields:
+            if fld.union_refs:
+                lines.append(f"  oneof {fld.name}_value {{")
+                for uref in fld.union_refs:
+                    while 19000 <= next_tag <= 19999:
+                        next_tag += 1
+                    target_msg = entity_pascal_map.get(uref, _to_pascal_case(uref))
+                    case_field = f"{fld.name}_{_to_snake_case(uref)}"
+                    lines.append(f"    {target_msg} {case_field} = {next_tag};")
+                    next_tag += 1
+                lines.append("  }")
+                continue
+            tag = (
+                fld.field_number
+                if (fld.field_number and fld.field_number >= next_tag and not (19000 <= fld.field_number <= 19999))
+                else next_tag
+            )
+            while 19000 <= tag <= 19999:
+                tag += 1
+            next_tag = tag + 1
             if fld.canonical_type == "array":
                 if fld.ref_entity:
                     ptype = f"repeated {entity_pascal_map.get(fld.ref_entity, _to_pascal_case(fld.ref_entity))}"
@@ -1307,7 +1657,11 @@ def _emit_typescript(graph: CanonicalSchemaGraph) -> str:
         zod_fields: list[str] = []
 
         for fld in ent.fields:
-            if fld.canonical_type == "array":
+            if fld.union_refs:
+                targets = [entity_pascal_map.get(r, _to_pascal_case(r)) for r in fld.union_refs]
+                ts_t = " | ".join(targets)
+                zod_t = f"z.union([{', '.join(f'{t}Schema' for t in targets)}])"
+            elif fld.canonical_type == "array":
                 if fld.ref_entity:
                     target = entity_pascal_map.get(fld.ref_entity, _to_pascal_case(fld.ref_entity))
                     ts_t = f"{target}[]"
@@ -1372,6 +1726,102 @@ def _emit_csv(graph: CanonicalSchemaGraph) -> str:
     return buf.getvalue()
 
 
+_WIT_TYPE_MAP: dict[CanonicalScalarType, str] = {
+    "integer": "s64",
+    "number": "f64",
+    "string": "string",
+    "boolean": "bool",
+    "bytes": "list<u8>",
+    "datetime": "string",
+    "date": "string",
+    "uuid": "string",
+    "json": "string",
+    "array": "list<string>",
+    "object": "string",
+}
+
+
+def _emit_wit(graph: CanonicalSchemaGraph) -> str:
+    pkg_name = _to_kebab_case(graph.title, fallback="schema-contract")
+    iface_name = _to_wit_ident(f"{pkg_name}-types", fallback="contract-types")
+    ver = graph.version if re.match(r"^[0-9]+\.[0-9]+\.[0-9]+(?:-[a-z0-9.]+)?$", graph.version) else "0.1.0"
+    entity_kebab_map = {e.name: _to_wit_ident(e.name, fallback="entity") for e in graph.entities}
+
+    lines: list[str] = [
+        f"package tanukura:{pkg_name}@{ver};",
+        "",
+        f"interface {iface_name} {{",
+    ]
+
+    if not graph.entities:
+        lines.append("  record empty-contract {")
+        lines.append("    id: string,")
+        lines.append("  }")
+    else:
+        used_variants: dict[tuple[str, str], str] = {}
+        seen_variant_names: set[str] = set()
+        variant_defs: list[tuple[str, list[str]]] = []
+
+        for ent in graph.entities:
+            rec_name = entity_kebab_map[ent.name]
+            for fld in ent.fields:
+                if fld.union_refs:
+                    base_kebab = _to_kebab_case(fld.name, fallback="field")
+                    cand_vname = _to_wit_ident(f"{base_kebab}-value", fallback="union-value")
+                    if cand_vname in seen_variant_names:
+                        cand_vname = _to_wit_ident(
+                            f"{rec_name.lstrip('%')}-{base_kebab}-value",
+                            fallback="union-value",
+                        )
+                    seen_variant_names.add(cand_vname)
+                    used_variants[(ent.name, fld.name)] = cand_vname
+                    variant_defs.append((cand_vname, fld.union_refs))
+
+        for vname, urefs in variant_defs:
+            lines.append(f"  variant {vname} {{")
+            for uref in urefs:
+                target = entity_kebab_map.get(uref, _to_wit_ident(uref))
+                case_name = _to_wit_ident(uref, fallback="case")
+                lines.append(f"    {case_name}({target}),")
+            lines.append("  }")
+            lines.append("")
+
+        for ent in graph.entities:
+            rec_name = entity_kebab_map[ent.name]
+            lines.append(f"  record {rec_name} {{")
+            seen_fnames: set[str] = set()
+            for fld in ent.fields:
+                fkebab = _to_wit_ident(fld.name, fallback="field")
+                if fkebab in seen_fnames:
+                    fkebab = f"{fkebab}-{len(seen_fnames) + 1}"
+                seen_fnames.add(fkebab)
+
+                if fld.union_refs:
+                    wtype = used_variants[(ent.name, fld.name)]
+                elif fld.canonical_type == "array":
+                    if fld.ref_entity:
+                        target = entity_kebab_map.get(fld.ref_entity, _to_wit_ident(fld.ref_entity))
+                        wtype = f"list<{target}>"
+                    else:
+                        inner_c = _normalize_scalar_type(fld.items_type or "string")
+                        wtype = f"list<{_WIT_TYPE_MAP.get(inner_c, 'string')}>"
+                elif fld.canonical_type == "object" and fld.ref_entity:
+                    wtype = entity_kebab_map.get(fld.ref_entity, _to_wit_ident(fld.ref_entity))
+                else:
+                    wtype = _WIT_TYPE_MAP.get(fld.canonical_type, "string")
+
+                if not fld.required or fld.nullable:
+                    wtype = f"option<{wtype}>"
+                lines.append(f"    {fkebab}: {wtype},")
+            lines.append("  }")
+            lines.append("")
+
+    if lines[-1] == "":
+        lines.pop()
+    lines.append("}")
+    return "\n".join(lines) + "\n"
+
+
 def translate_schema(
     source: str | Path,
     target_format: str,
@@ -1379,7 +1829,7 @@ def translate_schema(
     source_format: str | None = None,
     output_path: str | Path | None = None,
 ) -> dict[str, Any]:
-    """Translate any supported schema format into `PYDANTIC`, `JSON_SCHEMA`, `OPENAPI`, `SQL_DDL`, `PROTOBUF`, `TYPESCRIPT`, or `CSV`."""
+    """Translate any supported schema format into `PYDANTIC`, `JSON_SCHEMA`, `OPENAPI`, `SQL_DDL`, `PROTOBUF`, `TYPESCRIPT`, `CSV`, or `WIT`."""
     target_spec = get_standard_spec(target_format)
     if target_spec is None:
         raise ValueError(f"Unsupported target format '{target_format}'.")
@@ -1401,6 +1851,8 @@ def translate_schema(
         rendered = _emit_typescript(graph)
     elif tgt_id == "CSV":
         rendered = _emit_csv(graph)
+    elif tgt_id == "WIT":
+        rendered = _emit_wit(graph)
     else:
         raise ValueError(f"Unsupported target format '{tgt_id}'.")
 
@@ -1419,6 +1871,37 @@ def translate_schema(
         "entities": [e.name for e in graph.entities],
         "output_path": saved_path,
         "output": rendered,
+    }
+
+
+def compute_schema_digest(
+    source: str | Path,
+    format_id: str | None = None,
+) -> dict[str, Any]:
+    """Compute deterministic canonical SHA-256 contract digests for capability handshake verification."""
+    resolved_format = detect_schema_format(source, format_id)
+    raw_text, _ = load_schema_source(source)
+    graph = parse_schema(raw_text, format_id=resolved_format)
+
+    if resolved_format in ("JSON_SCHEMA", "OPENAPI"):
+        parsed_raw = json.loads(raw_text)
+        canonical_source_bytes = json.dumps(parsed_raw, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    else:
+        canonical_source_bytes = raw_text.replace("\r\n", "\n").encode("utf-8")
+
+    ir_canonical = json.dumps(graph.model_dump(mode="json"), sort_keys=True, separators=(",", ":")).encode("utf-8")
+    emitted_js = json.loads(_emit_json_schema(graph))
+    js_canonical = json.dumps(emitted_js, sort_keys=True, separators=(",", ":")).encode("utf-8")
+
+    return {
+        "format_id": resolved_format,
+        "title": graph.title,
+        "version": graph.version,
+        "schema_sha256": hashlib.sha256(canonical_source_bytes).hexdigest(),
+        "ir_sha256": hashlib.sha256(ir_canonical).hexdigest(),
+        "json_schema_sha256": hashlib.sha256(js_canonical).hexdigest(),
+        "entity_count": len(graph.entities),
+        "entities": [e.name for e in graph.entities],
     }
 
 

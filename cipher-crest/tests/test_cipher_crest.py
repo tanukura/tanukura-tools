@@ -9,19 +9,38 @@ import json
 import struct
 from pathlib import Path
 
+import pytest
 from typer.testing import CliRunner
 
 from cipher_crest import (
     CRYPTO_STANDARDS_REGISTRY,
+    build_intoto_execution_statement,
+    canonical_jcs_sha256,
+    canonicalize_jcs,
     compute_artifact_digests,
+    create_crl_jws,
+    create_trust_root_manifest,
     generate_and_audit_sbom,
+    generate_ed25519_keypair,
     get_standard_spec,
     inspect_and_verify_jwt,
     inspect_jwk,
     inspect_openssh_pubkey,
     inspect_pem_artifact,
     list_standards,
+    reinitialize_key_epoch,
     render_security_crest_card,
+    resolve_epoch_key_for_seq,
+    revoke_key_epoch,
+    rotate_key_epoch,
+    sign_host_attestation,
+    sign_jws_eddsa,
+    sign_worker_claim,
+    verify_crl_jws,
+    verify_host_attestation,
+    verify_jws_eddsa,
+    verify_trust_root_manifest,
+    verify_worker_claim,
 )
 from cipher_crest.cli import app
 from cipher_crest.code_puppy_plugin import (
@@ -411,3 +430,145 @@ def test_cli_commands(tmp_path: Path) -> None:
     res_hash = runner.invoke(app, ["hash", str(sample_file), "--card", str(card_png)])
     assert res_hash.exit_code == 0
     assert card_png.is_file()
+
+
+def test_canonicalize_jcs_rfc8785_determinism() -> None:
+    a = {"b": 1.0, "a": -0.0, "nested": {"z": True, "m": "hello\u0020world"}, "arr": [3, 1, 2]}
+    b = {"arr": [3, 1, 2], "nested": {"m": "hello world", "z": True}, "a": 0, "b": 1}
+    assert canonicalize_jcs(a) == canonicalize_jcs(b)
+    assert canonicalize_jcs(a) == '{"a":0,"arr":[3,1,2],"b":1,"nested":{"m":"hello world","z":true}}'
+    assert canonical_jcs_sha256(a) == canonical_jcs_sha256(b)
+
+    with pytest.raises(ValueError):
+        canonicalize_jcs({"bad": float("nan")})
+
+
+def test_ed25519_jws_sign_verify_and_tamper_rejection() -> None:
+    pytest.importorskip("cryptography")
+    kp = generate_ed25519_keypair()
+    assert kp["public_jwk"]["kty"] == "OKP"
+    assert kp["public_jwk"]["crv"] == "Ed25519"
+    assert "d" not in kp["public_jwk"]
+    assert kp["private_jwk"]["d"]
+
+    payload = {"bundle_id": "test-bundle", "bundle_epoch": 7, "rules": []}
+    jws = sign_jws_eddsa(payload, kp["private_jwk"])
+    assert len(jws.split(".")) == 3
+
+    ok = verify_jws_eddsa(jws, kp["public_jwk"])
+    assert ok["valid"] is True
+    assert ok["payload"] == payload
+    assert ok["kid"] == kp["kid"]
+
+    # Tamper payload segment
+    h_b64, p_b64, s_b64 = jws.split(".")
+    tampered_p = _b64url(b'{"bundle_id":"test-bundle","bundle_epoch":1,"rules":[]}')
+    bad = verify_jws_eddsa(f"{h_b64}.{tampered_p}.{s_b64}", kp["public_jwk"])
+    assert bad["valid"] is False
+
+    # Wrong key fails
+    other = generate_ed25519_keypair()
+    wrong_key = verify_jws_eddsa(jws, other["public_jwk"])
+    assert wrong_key["valid"] is False
+
+    # Disallowed alg=none fails
+    none_hdr = _b64url(b'{"alg":"none"}')
+    none_res = verify_jws_eddsa(f"{none_hdr}.{p_b64}.{s_b64}", kp["public_jwk"])
+    assert none_res["valid"] is False
+
+
+def test_intoto_dual_attestation_and_trust_root_epochs() -> None:
+    pytest.importorskip("cryptography")
+    root_kp = generate_ed25519_keypair()
+    host1_kp = generate_ed25519_keypair()
+    host2_kp = generate_ed25519_keypair()
+    worker_kp = generate_ed25519_keypair()
+
+    claim_payload = {
+        "operation": "tanukura.vault.v1/verify_weight",
+        "input_sha256": "a" * 64,
+        "output_sha256": "b" * 64,
+        "duration_ms": 12,
+    }
+    worker_sig = sign_worker_claim(claim_payload, worker_kp["private_jwk"])
+    assert verify_worker_claim(worker_sig, worker_kp["public_jwk"])["valid"] is True
+
+    stmt = build_intoto_execution_statement(
+        receipt_id="rcpt_test_1",
+        seq=1,
+        prev_receipt_sha256="0" * 64,
+        cartridge_id="model-mapper",
+        capability="tanukura.vault.v1",
+        operation="tanukura.vault.v1/verify_weight",
+        input_sha256="a" * 64,
+        output_sha256="b" * 64,
+    )
+    host_sig = sign_host_attestation(stmt, host1_kp["private_jwk"])
+    signed_stmt = {**stmt, "signatures": {"worker_claim": worker_sig, "host_attestation": host_sig}}
+    assert verify_host_attestation(signed_stmt, host1_kp["public_jwk"])["valid"] is True
+
+    # Payload tamper after signing must fail verification
+    tampered_stmt = json.loads(json.dumps(signed_stmt))
+    tampered_stmt["predicate"]["decision"] = "DENY"
+    assert verify_host_attestation(tampered_stmt, host1_kp["public_jwk"])["valid"] is False
+
+    # Trust root creation, rotation, revocation, and reinitialization
+    tr_jws = create_trust_root_manifest(root_kp["private_jwk"], host1_kp["public_jwk"], valid_from_seq=0)
+    tr_ver = verify_trust_root_manifest(tr_jws, root_kp["public_jwk"])
+    assert tr_ver["valid"] is True
+
+    rot = rotate_key_epoch(
+        tr_jws,
+        root_private_jwk=root_kp["private_jwk"],
+        old_private_jwk=host1_kp["private_jwk"],
+        new_public_jwk=host2_kp["public_jwk"],
+        new_private_jwk=host2_kp["private_jwk"],
+        effective_seq=3,
+    )
+    assert rot["old_kid"] == host1_kp["kid"]
+    assert rot["new_kid"] == host2_kp["kid"]
+    assert verify_trust_root_manifest(rot["trust_root_jws"], root_kp["public_jwk"])["valid"] is True
+
+    rev = revoke_key_epoch(
+        rot["trust_root_jws"],
+        root_private_jwk=root_kp["private_jwk"],
+        kid=host2_kp["kid"],
+        compromised_at_seq=3,
+    )
+    rev_ver = verify_trust_root_manifest(rev["trust_root_jws"], root_kp["public_jwk"])
+    assert rev_ver["valid"] is True
+    assert resolve_epoch_key_for_seq(rev_ver["manifest"], host2_kp["kid"], 3)["valid"] is True
+    bad_rev = resolve_epoch_key_for_seq(rev_ver["manifest"], host2_kp["kid"], 4)
+    assert bad_rev["valid"] is False
+    assert "VERIFY_ERR_KEY_REVOKED" in bad_rev["error"]
+
+    host3_kp = generate_ed25519_keypair()
+    reinit = reinitialize_key_epoch(
+        rev["trust_root_jws"],
+        root_private_jwk=root_kp["private_jwk"],
+        new_public_jwk=host3_kp["public_jwk"],
+        local_seq=4,
+        anchored_seq=6,
+        last_anchored_root="c" * 64,
+    )
+    assert reinit["reinit_event"]["event_type"] == "ledger.epoch_reinitialized.v1"
+    assert reinit["reinit_event"]["effective_seq"] == 5
+    assert reinit["reinit_event"]["anchored_seq"] == 6
+    assert reinit["reinit_event"]["gap_start_seq"] == 4
+    assert reinit["reinit_event"]["gap_end_seq"] == 6
+    assert resolve_epoch_key_for_seq(reinit["manifest"], host3_kp["kid"], 5)["valid"] is True
+
+    # Replaying an unrelated JWS signed by host1_kp into rotation_receipt must fail
+    tampered_manifest = json.loads(json.dumps(rot["manifest"]))
+    tampered_manifest["epochs"][1]["rotation_receipt"]["old_signature_jws"] = sign_jws_eddsa(
+        {"unrelated": True, "effective_seq": 999},
+        host1_kp["private_jwk"],
+        kid=host1_kp["kid"],
+    )
+    tampered_tr = sign_jws_eddsa(tampered_manifest, root_kp["private_jwk"], kid=root_kp["kid"])
+    assert verify_trust_root_manifest(tampered_tr, root_kp["public_jwk"])["valid"] is False
+
+    crl = create_crl_jws(root_kp["private_jwk"], [{"kid": host2_kp["kid"], "compromised_at_seq": 3}])
+    crl_ver = verify_crl_jws(crl, root_kp["public_jwk"])
+    assert crl_ver["valid"] is True
+    assert host2_kp["kid"] in crl_ver["payload"]["revoked_kids"]

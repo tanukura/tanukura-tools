@@ -1,0 +1,23 @@
+services:
+  web-weaver-ui:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: web-weaver-ui
+    ports:
+      - "127.0.0.1:8780:8780"
+    environment:
+      WEB_WEAVER_ROOT: /app
+      WEB_WEAVER_STATE_DIR: /data/state
+      KEY_KEEP_HOME: /data/vault
+      CF_API_TOKEN: ${CF_API_TOKEN:-}
+      GITHUB_TOKEN: ${GITHUB_TOKEN:-}
+      GOOGLE_API_KEY: ${GOOGLE_API_KEY:-}
+    volumes:
+      - ./registry:/app/registry
+      - ${KEY_KEEP_HOME:-${USERPROFILE:-${HOME}}/.key-keep}:/data/vault
+      - web_weaver_data:/data/state
+    restart: unless-stopped
+
+volumes:
+  web_weaver_data:
