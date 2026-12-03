@@ -7,7 +7,7 @@ name = "schema-smith"
 version = "0.1.0"
 description = "Standards-governed universal schema validation, cross-format translation, semantic drift diffing, SQLite EXPLAIN QUERY PLAN analyzer, and ER diagram visual-feedback engine for Code Puppy and Tanukura Bento."
 readme = "README.md"
-license = { text = "AGPL-3.0-only" }
+license = { text = "MIT" }
 authors = [{ name = "Tanukura" }]
 requires-python = ">=3.11"
 dependencies = [

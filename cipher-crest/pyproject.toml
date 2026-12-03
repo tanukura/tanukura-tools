@@ -7,7 +7,7 @@ name = "cipher-crest"
 version = "0.1.0"
 description = "Standards-governed cryptographic envelope inspector, RFC 7515/7519/8725 JWT & RFC 7517/7638 JWK validator, OpenSSH & X.509 PEM auditor, NIST FIPS 180-4/202 & W3C SRI hash manifest engine, and ISO/IEC 5962 SPDX & ECMA-424 CycloneDX SBOM auditor for Code Puppy and Tanukura Bento."
 readme = "README.md"
-license = { text = "AGPL-3.0-only" }
+license = { text = "MIT" }
 authors = [{ name = "Tanukura" }]
 requires-python = ">=3.11"
 dependencies = [

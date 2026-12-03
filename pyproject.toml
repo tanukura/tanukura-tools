@@ -3,7 +3,7 @@ name = "tanukura-tools"
 version = "0.1.0"
 description = "Tanukura Bento Suite domain cartridges and unified Code Puppy hub."
 readme = "README.md"
-license = { text = "AGPL-3.0-only" }
+license = { text = "MIT" }
 authors = [{ name = "Tanukura" }]
 requires-python = ">=3.11"
 dependencies = [

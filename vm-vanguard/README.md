@@ -12,7 +12,7 @@
 
 <p>
   <a href="https://github.com/tanukura"><img src="https://img.shields.io/badge/Tanukura-Bento_v0.0.1-BA2F1D?style=flat" alt="Tanukura Bento v0.0.1" /></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/License-AGPL--3.0--only-0EA5E9?style=flat" alt="License AGPL-3.0-only" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue" alt="License MIT" /></a>
   <a href="DESIGN.md"><img src="https://img.shields.io/badge/Docs-DESIGN.md-10B981?style=flat" alt="System Design" /></a>
   <img src="https://img.shields.io/badge/Bento_Port-8775_(Optional)-7C3AED?style=flat" alt="Bento Port 8775" />
 </p>
@@ -112,7 +112,7 @@ vvanguard serve --port 8775
 
 ## License
 
-GNU Affero General Public License v3.0 only ([`AGPL-3.0-only`](LICENSE)).
+MIT License ([`MIT`](LICENSE)).
 
 <div align="center">
   <sub>Crafted by <a href="https://github.com/tanukura"><strong>Tanukura</strong></a> Â· Part of the <strong>Bento v0.0.1</strong> Platform Â· <a href="DESIGN.md">Architecture &amp; Design</a></sub>

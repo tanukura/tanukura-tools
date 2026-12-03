@@ -7,7 +7,7 @@ name = "vm-vanguard"
 version = "0.1.0"
 description = "Tanukura Bento microVM orchestrator & Pydantic AI SmolvmCliBackend runtime: ephemeral microVMs for untrusted agent runs, named reboot-surviving persistent VMs for durable DBs, web services, and source-buildable Apache-2.0 single-binary Kubernetes (K3s / K0s), with automatic model-RAM reclamation across the Tanukura Bento Suite."
 readme = "README.md"
-license = { text = "AGPL-3.0-only" }
+license = { text = "MIT" }
 authors = [{ name = "Tanukura" }]
 requires-python = ">=3.11"
 dependencies = [

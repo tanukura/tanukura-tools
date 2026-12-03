@@ -7,7 +7,7 @@ name = "tanukura-hub"
 version = "0.1.0"
 description = "Unified Code Puppy slash-command hub (/tanukura, /t, /狸), multi-stage Tab completer, cartridge loadout manager, and interactive termflow TUI Control Center for Tanukura · Bento."
 readme = "README.md"
-license = { text = "AGPL-3.0-only" }
+license = { text = "MIT" }
 authors = [{ name = "Tanukura" }]
 requires-python = ">=3.11"
 dependencies = [

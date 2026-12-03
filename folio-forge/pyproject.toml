@@ -7,7 +7,7 @@ name = "folio-forge"
 version = "0.1.0"
 description = "Standards-governed universal document studio & multi-page visual contact-sheet layout verifier for Code Puppy and Tanukura Bento."
 readme = "README.md"
-license = { text = "AGPL-3.0-only" }
+license = { text = "MIT" }
 authors = [{ name = "Tanukura" }]
 requires-python = ">=3.11"
 dependencies = [

@@ -60,4 +60,4 @@ cipher-crest sbom . --format CYCLONEDX --output sbom.cdx.json --card sbom-audit.
 
 ## License
 
-Copyright (C) 2026 Tanukura. Released under the **GNU Affero General Public License v3.0 only (`AGPL-3.0-only`)**. See [`LICENSE`](LICENSE).
+Copyright (C) 2026 Tanukura. Released under the **MIT License (`MIT`)**. See [`LICENSE`](LICENSE).
