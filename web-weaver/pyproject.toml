@@ -25,7 +25,7 @@ web-weaver = "web_weaver.cli:main"
 savage-web = "web_weaver.cli:main"
 
 [tool.uv.sources]
-key-keep = { path = "../../key-keep", editable = true }
+key-keep = { path = "../key-keep", editable = true }
 
 [tool.setuptools.packages.find]
 where = ["src"]
