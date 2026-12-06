@@ -557,5 +557,36 @@ def test_wa06_cartridge_custom_command_unclosed_quote_and_pre_name_guard(
             assert "Invalid command quoting" in emitted[0]
 
 
+def test_workflow_contract_bridge_and_cli(capsys: object) -> None:
+    """Verify `tanukura-hub` re-exports the canonical workflow API and serves `workflows`/`next` CLI."""
+    from tanukura_hub import (
+        WORKFLOW_SCHEMA_VERSION,
+        export_workflow_manifest,
+        get_workflow,
+        list_workflows,
+        recommend_next_step,
+    )
+    from tanukura_hub.cli import main as hub_cli_main
+    from tanukura_hub.workflows import WORKFLOW_BY_ID
+
+    manifest = export_workflow_manifest()
+    assert manifest["schema"] == WORKFLOW_SCHEMA_VERSION
+    assert "model-provision" in WORKFLOW_BY_ID
+    assert get_workflow("model-dedup-adopt") is not None
+    assert len(list_workflows()) >= 6
+
+    rec = recommend_next_step("model-provision:rom_genie.audit:missing")
+    assert rec["next_step_id"] == "model_mapper.lookup_and_hardlink"
+
+    assert hub_cli_main(["workflows", "--json"]) == 0
+    out_wf = capsys.readouterr().out  # type: ignore[attr-defined]
+    assert json.loads(out_wf)["schema"] == WORKFLOW_SCHEMA_VERSION
+
+    assert hub_cli_main(["next", "model-provision:cipher_crest.sha256_verify:hash_mismatch", "--json"]) == 0
+    out_next = capsys.readouterr().out  # type: ignore[attr-defined]
+    assert json.loads(out_next)["next_step_id"] == "quarantine_delete_part"
+
+
+
 
 
