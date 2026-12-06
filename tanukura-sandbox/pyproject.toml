@@ -1,0 +1,33 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "tanukura-sandbox"
+version = "0.1.0"
+description = "Minimal standalone rootless Podman Linux /sandbox with durable leases, tini PID 1, and graceful shutdowns."
+readme = "README.md"
+license = { text = "MIT" }
+authors = [{ name = "Tanukura" }]
+requires-python = ">=3.11"
+dependencies = []
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.3.0",
+    "ruff>=0.8.0",
+]
+
+[project.scripts]
+tanukura-sandbox = "tanukura_sandbox.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/tanukura_sandbox"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"

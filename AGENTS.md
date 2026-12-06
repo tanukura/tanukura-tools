@@ -12,7 +12,8 @@ Read the root `../AGENTS.md` first. `tanukura-tools` hosts the Tanukura Bento Su
 - `tanukura-hub workflows --json` — full workflow manifest, Bento ports, and invariants.
 - `tanukura-hub workflow <id> --json` — exact ordered steps, entrypoints, confirmation gates, and failure transitions (`model-provision`, `model-dedup-adopt`, `cartridge-boot-hybrid`, `comfyui-easel-dispatch`, `artifact-integrity-audit`, `visual-asset-loop`).
 - `tanukura-hub next "<intent|workflow:step:outcome>" [--resolve-code] --json` — deterministic next-tool recommendation (with live Rust code coordinates when `--resolve-code` is set).
-- `tanukura-hub map <repo> [query <q> | callers <sym> | audit] --json` — native Rust Python semantic repo map (`tanukura-tools/tanukura-map`) with incremental mtime+size cache.
+- `tanukura-hub map <repo|all> [query <q> | callers <sym> | audit] [--no-tests] --json` — native Rust Python semantic repo map (`tanukura-tools/tanukura-map`) with incremental mtime+size cache.
+- `tanukura-hub sandbox [doctor | build | run | stop | cleanup]` — standalone rootless Podman Linux `/sandbox` (`tanukura-tools/tanukura-sandbox`) with `tini` PID 1, atomic leases, and graceful `SIGTERM` shutdowns.
 
 ## Verification
 Run the repo's checks/tests via `.\.venv\Scripts\python.exe` and `ruff check` (if installed) on every modified file before reporting done.

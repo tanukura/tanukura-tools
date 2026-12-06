@@ -1,0 +1,52 @@
+# Standalone, Docker-free rootless Podman Linux build & smoke-test sandbox for Tanukura.
+# Pre-bakes tini (PID 1 graceful SIGTERM forwarding), native C/C++/Rust build tools, and uv
+# so Linux-only Python stacks (e.g. nccl-extensions / flare-heliopause) and Rust AOT tools
+# (e.g. imre) run cleanly with cached volumes and zero Workbench/Docker lock-in.
+
+FROM docker.io/library/ubuntu:24.04
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    UV_DISABLE_TELEMETRY=1 \
+    HF_HUB_DISABLE_TELEMETRY=1 \
+    DO_NOT_TRACK=1 \
+    CARGO_HOME=/cache/cargo \
+    RUSTUP_HOME=/usr/local/rustup \
+    UV_CACHE_DIR=/cache/uv \
+    UV_PYTHON_INSTALL_DIR=/cache/uv-python \
+    PATH="/usr/local/cargo/bin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+
+RUN apt-get update -qq \
+    && apt-get install -y -qq --no-install-recommends \
+        tini \
+        ca-certificates \
+        curl \
+        git \
+        build-essential \
+        cmake \
+        ninja-build \
+        nasm \
+        perl \
+        protobuf-compiler \
+        pkg-config \
+        libssl-dev \
+        python3 \
+    && rm -rf /var/lib/apt/lists/*
+
+# Install standalone uv (telemetry disabled)
+RUN curl -LsSf https://astral.sh/uv/install.sh \
+    | env UV_UNMANAGED_INSTALL=/usr/local/bin UV_DISABLE_TELEMETRY=1 sh \
+    && uv --version
+
+# Install Rust stable toolchain cleanly into /usr/local/rustup & /usr/local/cargo
+RUN curl -LsSf https://sh.rustup.rs \
+    | env CARGO_HOME=/usr/local/cargo RUSTUP_HOME=/usr/local/rustup \
+      sh -s -- -y --profile minimal --default-toolchain stable --no-modify-path \
+    && rustc --version \
+    && cargo --version
+
+RUN mkdir -p /workspace /cache/uv /cache/uv-python /cache/cargo
+WORKDIR /workspace
+
+STOPSIGNAL SIGTERM
+ENTRYPOINT ["/usr/bin/tini", "--"]
+CMD ["bash"]
