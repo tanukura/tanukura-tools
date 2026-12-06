@@ -22,6 +22,7 @@ RUN apt-get update -qq \
         curl \
         git \
         build-essential \
+        clang \
         cmake \
         ninja-build \
         nasm \
