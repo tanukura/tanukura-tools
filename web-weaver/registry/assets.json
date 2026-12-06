@@ -23,7 +23,7 @@
       "name": "web-weaver",
       "asset_type": "control-plane",
       "role": "web-and-asset-platform",
-      "repo_url": "https://github.com/tanukura/web-weaver.git",
+      "repo_url": "https://github.com/tanukura/tanukura-tools.git",
       "default_branch": "main",
       "local_path": null,
       "owner": "Tanukura",

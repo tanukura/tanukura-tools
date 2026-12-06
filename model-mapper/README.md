@@ -58,7 +58,7 @@
 | Bento Tool | Role | Platform Synergy |
 | :--- | :--- | :--- |
 | **`model-mapper`** *(this repo)* | Standalone, app-agnostic central Model Vault (Hard Links / Junctions), bulk SHA-256 verification &amp; visual Node Map for 25+ local AI apps. | Curates, deduplicates, and verifies the exact local weights served to your inference endpoints and creative apps. |
-| **[`pr-proctor`](https://github.com/tanukura/pr-proctor)** | Local Mission Control for automated PR reviews, DGX Spark Auto-Yield, SmolVM isolation &amp; per-PR tok/s benchmarking. | Consumes local LLM endpoints, tracks real-world tok/s per model, and coordinates with local agent workflows. |
+| **[`pr-proctor`](https://github.com/tanukura/tanukura-tools/tree/main/pr-proctor)** | Local Mission Control for automated PR reviews, DGX Spark Auto-Yield, SmolVM isolation &amp; per-PR tok/s benchmarking. | Consumes local LLM endpoints, tracks real-world tok/s per model, and coordinates with local agent workflows. |
 | *Upcoming Bento Boxes* | Expanding the Tanukura local AI developer platform with new specialized tools. | Interoperates natively across the Tanukura Bento platform layer. |
 
 ---
@@ -124,7 +124,7 @@ python -c "import os; a='path/in/vault'; b='path/in/app'; print('same file:', os
 
 ```bash
 # Clone from GitHub
-git clone https://github.com/tanukura/model-mapper.git
+git clone https://github.com/tanukura/tanukura-tools.git
 cd model-mapper
 
 # Install Python dependencies

@@ -62,8 +62,8 @@
 
 | Bento Tool | Role | Platform Synergy |
 | :--- | :--- | :--- |
-| **[`model-mapper`](https://github.com/tanukura/model-mapper)** | Standalone zero-copy Model Vault, SHA-256 validator &amp; visual Node Map for 25+ local AI apps. | Curates and verifies local weights served to your inference fleet. |
-| **[`pr-proctor`](https://github.com/tanukura/pr-proctor)** | Local Mission Control for automated PR reviews, DGX Spark Auto-Yield, SmolVM isolation &amp; tok/s benchmarking. | Reviews generated sync branches/PRs and coordinates GPU cluster availability. |
+| **[`model-mapper`](https://github.com/tanukura/tanukura-tools/tree/main/model-mapper)** | Standalone zero-copy Model Vault, SHA-256 validator &amp; visual Node Map for 25+ local AI apps. | Curates and verifies local weights served to your inference fleet. |
+| **[`pr-proctor`](https://github.com/tanukura/tanukura-tools/tree/main/pr-proctor)** | Local Mission Control for automated PR reviews, DGX Spark Auto-Yield, SmolVM isolation &amp; tok/s benchmarking. | Reviews generated sync branches/PRs and coordinates GPU cluster availability. |
 | **`stream-steward`** *(this repo)* | Agnostic 3-stage upstream drift analyzer and isolated worktree wrapper sync pipeliner (`:8770`). | Detects upstream contract drift across any wrapped repo and emits `stream.*` events across the Bento platform. |
 
 ---

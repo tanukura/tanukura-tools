@@ -5,7 +5,7 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/tanukura/model-mapper.git"
+    "url": "https://github.com/tanukura/tanukura-tools.git"
   },
   "type": "module",
   "scripts": {

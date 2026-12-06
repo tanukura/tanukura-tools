@@ -14,7 +14,7 @@ Security fixes are applied to the latest release on the `main` branch.
 
 Instead, use **GitHub Private Vulnerability Reporting** directly on this repository:
 
-1. Go to the **[Security tab](https://github.com/tanukura/model-mapper/security)** of `tanukura/model-mapper`.
+1. Go to the **[Security tab](https://github.com/tanukura/tanukura-tools/security)** of `tanukura/tanukura-tools`.
 2. Click **"Report a vulnerability"** (GitHub Security Advisories).
 3. Include a clear description of the issue, reproduction steps, affected platform/OS, and any suggested mitigation.
 

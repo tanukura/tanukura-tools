@@ -34,7 +34,7 @@ You are not expected to provide support for Your Contributions, except to the ex
 
 ## How to Sign
 
-When you open a pull request on **[tanukura/model-mapper](https://github.com/tanukura/model-mapper)**, the automated **CLA Assistant** bot will prompt you. Simply comment the following exact line on your pull request:
+When you open a pull request on **[tanukura/tanukura-tools](https://github.com/tanukura/tanukura-tools)**, the automated **CLA Assistant** bot will prompt you. Simply comment the following exact line on your pull request:
 
 ```text
 I have read the CLA Document and I hereby sign the CLA
