@@ -1,0 +1,41 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "api-atlas"
+version = "0.1.0"
+description = "FastAPI external API capability scanner (OpenAPI/OIDC/MCP), drift detector, and lossless contract translator for Tanukura."
+readme = "README.md"
+license = { text = "MIT" }
+authors = [{ name = "Tanukura" }]
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.165.1",
+    "pydantic>=2.10.0",
+    "uvicorn>=0.32.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "httpx>=0.27.0",
+    "pytest>=8.3.0",
+    "ruff>=0.8.0",
+]
+
+[project.scripts]
+api-atlas = "api_atlas.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/api_atlas"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+ignore = ["E501"]
