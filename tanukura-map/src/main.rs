@@ -52,6 +52,9 @@ enum Commands {
         /// Maximum number of modules to include in the overview list.
         #[arg(long, default_value_t = 100)]
         max_modules: usize,
+        /// Exclude test files (tests/, e2e_suite/, test_*.py) from overview output.
+        #[arg(long)]
+        no_tests: bool,
         /// Output machine-readable JSON (default true when piped, flag kept for symmetry).
         #[arg(long)]
         json: bool,
@@ -65,6 +68,9 @@ enum Commands {
         /// Maximum results to return.
         #[arg(long, default_value_t = 12)]
         limit: usize,
+        /// Exclude test files (tests/, e2e_suite/, test_*.py) from matches.
+        #[arg(long)]
+        no_tests: bool,
         /// Optional path to an incremental mtime+size JSON cache file.
         #[arg(long)]
         cache: Option<PathBuf>,
@@ -81,6 +87,9 @@ enum Commands {
         /// Maximum caller hits to return.
         #[arg(long, default_value_t = 30)]
         limit: usize,
+        /// Exclude test files (tests/, e2e_suite/, test_*.py) from caller hits.
+        #[arg(long)]
+        no_tests: bool,
         /// Optional path to an incremental mtime+size JSON cache file.
         #[arg(long)]
         cache: Option<PathBuf>,
@@ -948,13 +957,22 @@ fn tokenize(text: &str) -> Vec<String> {
         .collect()
 }
 
-fn cmd_overview(repo: &Path, cache: Option<&Path>, max_modules: usize) -> Result<serde_json::Value, String> {
+fn cmd_overview(
+    repo: &Path,
+    cache: Option<&Path>,
+    max_modules: usize,
+    no_tests: bool,
+) -> Result<serde_json::Value, String> {
     let bundle = index_repo(repo, cache)?;
-    let symbols_total: usize = bundle.files.iter().map(|f| f.symbols.len()).sum();
-    let parse_errors: usize = bundle.files.iter().filter(|f| f.parse_error.is_some()).count();
-
-    let mut hubs: Vec<serde_json::Value> = bundle
+    let active_files: Vec<&FileIndex> = bundle
         .files
+        .iter()
+        .filter(|f| !no_tests || !is_test_path(&f.rel_path))
+        .collect();
+    let symbols_total: usize = active_files.iter().map(|f| f.symbols.len()).sum();
+    let parse_errors: usize = active_files.iter().filter(|f| f.parse_error.is_some()).count();
+
+    let mut hubs: Vec<serde_json::Value> = active_files
         .iter()
         .filter_map(|f| {
             let count = bundle
@@ -963,7 +981,7 @@ fn cmd_overview(repo: &Path, cache: Option<&Path>, max_modules: usize) -> Result
                 .map(|v| v.len())
                 .unwrap_or(0);
             if count > 0 {
-                Some((count, f))
+                Some((count, *f))
             } else {
                 None
             }
@@ -988,8 +1006,7 @@ fn cmd_overview(repo: &Path, cache: Option<&Path>, max_modules: usize) -> Result
     });
     hubs.truncate(15);
 
-    let modules: Vec<serde_json::Value> = bundle
-        .files
+    let modules: Vec<serde_json::Value> = active_files
         .iter()
         .take(max_modules)
         .map(|f| {
@@ -1028,14 +1045,14 @@ fn cmd_overview(repo: &Path, cache: Option<&Path>, max_modules: usize) -> Result
         "engine": ENGINE_NAME,
         "repo": bundle.repo_root.to_string_lossy(),
         "elapsed_ms": (bundle.elapsed_ms * 100.0).round() / 100.0,
-        "files_total": bundle.files.len(),
+        "files_total": active_files.len(),
         "files_parsed": bundle.files_parsed,
         "files_cached": bundle.files_cached,
         "symbols_total": symbols_total,
         "parse_errors": parse_errors,
         "hub_modules": hubs,
         "modules": modules,
-        "truncated": bundle.files.len() > max_modules,
+        "truncated": active_files.len() > max_modules,
     }))
 }
 
@@ -1043,16 +1060,22 @@ fn cmd_query(
     repo: &Path,
     query: &str,
     limit: usize,
+    no_tests: bool,
     cache: Option<&Path>,
 ) -> Result<serde_json::Value, String> {
     let bundle = index_repo(repo, cache)?;
     let q_trim = query.trim();
     let q_low = q_trim.to_lowercase();
     let q_tokens: HashSet<String> = tokenize(&q_low).into_iter().collect();
+    let query_targets_tests = q_low.contains("test_") || q_tokens.contains("test") || q_tokens.contains("tests");
 
     let mut scored: Vec<(f64, serde_json::Value)> = Vec::new();
 
     for f in &bundle.files {
+        let in_tests = is_test_path(&f.rel_path);
+        if no_tests && in_tests {
+            continue;
+        }
         let imported_by = bundle
             .importers_by_module
             .get(&f.module)
@@ -1061,7 +1084,7 @@ fn cmd_query(
 
         // Module-level match
         let mod_low = f.module.to_lowercase();
-        let mut mod_score = 0.0;
+        let mut mod_score: f64 = 0.0;
         if mod_low == q_low {
             mod_score += 20.0;
         } else if !q_low.is_empty() && mod_low.ends_with(&q_low) {
@@ -1070,6 +1093,11 @@ fn cmd_query(
             mod_score += 6.0;
         }
         if mod_score > 0.0 {
+            if !in_tests {
+                mod_score += 6.0;
+            } else if !query_targets_tests {
+                mod_score = (mod_score - 4.0).max(0.5);
+            }
             scored.push((
                 mod_score,
                 serde_json::json!({
@@ -1130,9 +1158,11 @@ fn cmd_query(
             }
 
             if score > 0.0 {
-                // Slightly prefer production code over tests for equal scores
-                if !is_test_path(&f.rel_path) {
-                    score += 0.5;
+                // Production-first ranking unless caller explicitly searches for tests
+                if !in_tests {
+                    score += 8.0 + (imported_by.len().min(20) as f64) * 0.25;
+                } else if !query_targets_tests {
+                    score = (score - 5.0).max(0.5);
                 }
                 scored.push((
                     score,
@@ -1206,6 +1236,7 @@ fn cmd_callers(
     repo: &Path,
     target: &str,
     limit: usize,
+    no_tests: bool,
     cache: Option<&Path>,
 ) -> Result<serde_json::Value, String> {
     let bundle = index_repo(repo, cache)?;
@@ -1214,6 +1245,9 @@ fn cmd_callers(
 
     let mut import_hits: Vec<serde_json::Value> = Vec::new();
     for f in &bundle.files {
+        if no_tests && is_test_path(&f.rel_path) {
+            continue;
+        }
         for imp in &f.imports {
             let matched = imp.module == needle
                 || imp.module.ends_with(&format!(".{needle}"))
@@ -1233,6 +1267,7 @@ fn cmd_callers(
     let ref_hits: Vec<serde_json::Value> = bundle
         .files
         .par_iter()
+        .filter(|f| !no_tests || !is_test_path(&f.rel_path))
         .flat_map_iter(|f| {
             let full = bundle.repo_root.join(&f.rel_path);
             let mut local = Vec::new();
@@ -1325,22 +1360,25 @@ fn main() {
             repo,
             cache,
             max_modules,
+            no_tests,
             json: _,
-        } => cmd_overview(&repo, cache.as_deref(), max_modules),
+        } => cmd_overview(&repo, cache.as_deref(), max_modules, no_tests),
         Commands::Query {
             repo,
             query,
             limit,
+            no_tests,
             cache,
             json: _,
-        } => cmd_query(&repo, &query, limit, cache.as_deref()),
+        } => cmd_query(&repo, &query, limit, no_tests, cache.as_deref()),
         Commands::Callers {
             repo,
             target,
             limit,
+            no_tests,
             cache,
             json: _,
-        } => cmd_callers(&repo, &target, limit, cache.as_deref()),
+        } => cmd_callers(&repo, &target, limit, no_tests, cache.as_deref()),
         Commands::Audit {
             repo,
             include_tests,
@@ -1391,26 +1429,26 @@ mod tests {
         let cache = repo.join(".cache_test.json");
 
         // 1. Cold overview parses both files
-        let ov1 = cmd_overview(&repo, Some(&cache), 50).unwrap();
+        let ov1 = cmd_overview(&repo, Some(&cache), 50, false).unwrap();
         assert_eq!(ov1["files_total"], 2);
         assert_eq!(ov1["files_parsed"], 2);
         assert_eq!(ov1["files_cached"], 0);
         assert_eq!(ov1["hub_modules"][0]["module"], "demo.core");
 
         // 2. Warm overview hits incremental cache (0 parsed!)
-        let ov2 = cmd_overview(&repo, Some(&cache), 50).unwrap();
+        let ov2 = cmd_overview(&repo, Some(&cache), 50, false).unwrap();
         assert_eq!(ov2["files_parsed"], 0);
         assert_eq!(ov2["files_cached"], 2);
 
         // 3. Query finds exact typed signature & line span
-        let q = cmd_query(&repo, "demo.core.resolve_model", 5, Some(&cache)).unwrap();
+        let q = cmd_query(&repo, "demo.core.resolve_model", 5, true, Some(&cache)).unwrap();
         let top = &q["matches"][0];
         assert_eq!(top["qualname"], "resolve_model");
         assert_eq!(top["signature"], "def resolve_model(name: str, vault: Path) -> bool");
         assert_eq!(top["imported_by_count"], 1);
 
         // 4. Callers detects importer and reference
-        let c = cmd_callers(&repo, "resolve_model", 10, Some(&cache)).unwrap();
+        let c = cmd_callers(&repo, "resolve_model", 10, true, Some(&cache)).unwrap();
         assert!(c["import_hits_total"].as_u64().unwrap() >= 1);
         assert!(c["reference_hits_total"].as_u64().unwrap() >= 2);
 
