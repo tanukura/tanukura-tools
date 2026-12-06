@@ -36,6 +36,16 @@ from .backends import (
     win_cred_list_keys,
     win_cred_set,
 )
+from .mobile import (
+    android_keystore_delete,
+    android_keystore_get,
+    android_keystore_list_keys,
+    android_keystore_set,
+    ios_keychain_delete,
+    ios_keychain_get,
+    ios_keychain_list_keys,
+    ios_keychain_set,
+)
 
 DEFAULT_SERVICE = "key-keep"
 SHARED_VAULT_SERVICE = "savage-vault:global"
@@ -196,6 +206,8 @@ class KeyringVault:
         if self.use_os_native:
             getters = (
                 ("windows-credential-manager", win_cred_get),
+                ("ios-keychain", ios_keychain_get),
+                ("android-keystore", android_keystore_get),
                 ("macos-keychain", mac_keychain_get),
                 ("linux-secretservice", linux_secret_get),
             )
@@ -259,6 +271,8 @@ class KeyringVault:
         if self.use_os_native:
             for svc in services_to_check:
                 keys.update(win_cred_list_keys(svc))
+                keys.update(ios_keychain_list_keys(svc))
+                keys.update(android_keystore_list_keys(svc))
         if self.use_systemd_creds:
             for svc in services_to_check:
                 keys.update(systemd_creds_list_keys(svc, creds_dir=self._resolved_sc_dir))
@@ -286,6 +300,10 @@ class KeyringVault:
         if self.use_os_native:
             if win_cred_set(self.service, clean_key, clean_val, comment=f"{self.service} secret"):
                 backends.append("windows-credential-manager")
+            if ios_keychain_set(self.service, clean_key, clean_val):
+                backends.append("ios-keychain")
+            if android_keystore_set(self.service, clean_key, clean_val):
+                backends.append("android-keystore")
             if mac_keychain_set(self.service, clean_key, clean_val):
                 backends.append("macos-keychain")
             if linux_secret_set(self.service, clean_key, clean_val):
@@ -368,6 +386,8 @@ class KeyringVault:
         removed = False
         if self.use_os_native:
             removed = win_cred_delete(self.service, clean) or removed
+            removed = ios_keychain_delete(self.service, clean) or removed
+            removed = android_keystore_delete(self.service, clean) or removed
             removed = mac_keychain_delete(self.service, clean) or removed
             removed = linux_secret_delete(self.service, clean) or removed
 

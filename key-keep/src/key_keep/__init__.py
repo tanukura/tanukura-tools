@@ -26,6 +26,15 @@ from .containers import (
 from .governance import AIGovernanceDecision, GovernanceViolationError, authorize_ai_credential_use
 from .manifest import KeyManifest, KeySpec
 from .metadata import CredentialPolicy, CredentialPolicyStore, make_scoped_key_name
+from .mobile import (
+    MobileKeystoreBackend,
+    android_keystore_available,
+    detect_platform_family,
+    ios_keychain_available,
+    is_android,
+    is_ios,
+    register_mobile_backend,
+)
 from .oauth import (
     OAUTH_KEY_PREFIX,
     OAUTH_PROVIDERS,
@@ -110,6 +119,7 @@ __all__ = [
     "KeyringVault",
     "MissingCredentialError",
     "MissingCryptoBackendError",
+    "MobileKeystoreBackend",
     "OAuthError",
     "OAuthProviderSpec",
     "OAuthTokenStatus",
@@ -122,6 +132,7 @@ __all__ = [
     "VaultError",
     "VaultIntegrityError",
     "active_cipher_info",
+    "android_keystore_available",
     "authorize_ai_credential_use",
     "build_k8s_mount_snippet",
     "build_k8s_secret_manifest",
@@ -132,6 +143,7 @@ __all__ = [
     "deliver_via_https",
     "deliver_via_stdin_command",
     "describe_platform_storage",
+    "detect_platform_family",
     "ensure_secret",
     "ephemeral_env",
     "ephemeral_secret_mounts",
@@ -139,7 +151,10 @@ __all__ = [
     "generate_pkce_pair",
     "get_valid_oauth_token",
     "hkdf_sha256",
+    "ios_keychain_available",
+    "is_android",
     "is_ci_environment",
+    "is_ios",
     "is_tmpfs_path",
     "is_valid_aba_checksum",
     "list_oauth_connections",
@@ -158,6 +173,7 @@ __all__ = [
     "redact_mapping",
     "redact_text",
     "refresh_oauth_token",
+    "register_mobile_backend",
     "resolve_oauth_provider",
     "resolve_secret_bundle",
     "run_with_ephemeral_env",

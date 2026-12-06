@@ -294,6 +294,8 @@ def copy_code_to_clipboard(code: str) -> bool:
     cmd: list[str] | None = None
     if os.name == "nt":
         cmd = ["clip"]
+    elif shutil.which("termux-clipboard-set"):
+        cmd = ["termux-clipboard-set"]
     elif shutil.which("pbcopy"):
         cmd = ["pbcopy"]
     elif shutil.which("wl-copy"):

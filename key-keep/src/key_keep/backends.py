@@ -1,4 +1,4 @@
-"""OS-native Credential Manager backends (Windows CredMan, macOS Keychain, Linux SecretService)."""
+"""OS-native Credential Manager backends (Windows, macOS, Linux, Android Keystore, iOS Keychain)."""
 
 from __future__ import annotations
 
@@ -11,11 +11,26 @@ import sys
 from pathlib import Path
 
 from .aead import active_cipher_info
+from .mobile import (
+    android_keystore_available,
+    default_android_secrets_dir,
+    default_ios_secrets_dir,
+    default_mobile_shared_vault_dir,
+    detect_platform_family,
+    get_registered_mobile_backend,
+    ios_keychain_available,
+    is_android,
+    is_ios,
+)
 
 
 def default_os_secrets_dir(app_name: str = "key-keep") -> Path:
     """Return the per-user OS config secrets directory (never inside a repository)."""
     clean_app = (app_name or "key-keep").strip() or "key-keep"
+    if is_ios():
+        return default_ios_secrets_dir(clean_app)
+    if is_android():
+        return default_android_secrets_dir(clean_app)
     if sys.platform == "win32":
         base = os.environ.get("APPDATA")
         root = Path(base) if base else Path.home() / "AppData" / "Roaming"
@@ -40,6 +55,9 @@ def default_shared_vault_dir() -> Path:
     env_home = (os.environ.get("KEY_KEEP_HOME") or os.environ.get("SAVAGE_VAULT_HOME") or "").strip()
     if env_home:
         return Path(env_home).expanduser()
+    mobile_shared = default_mobile_shared_vault_dir()
+    if mobile_shared is not None:
+        return mobile_shared
     primary = Path.home() / ".key-keep"
     legacy = Path.home() / ".savage-vault"
     if not primary.exists() and legacy.is_dir():
@@ -190,7 +208,7 @@ def win_cred_list_keys(service: str) -> list[str]:
 
 def mac_keychain_get(service: str, key: str) -> str | None:
     """Read a generic password from macOS Keychain."""
-    if sys.platform != "darwin" or not shutil.which("security"):
+    if sys.platform != "darwin" or is_ios() or not shutil.which("security"):
         return None
     proc = subprocess.run(
         ["security", "find-generic-password", "-s", service, "-a", key, "-w"],
@@ -204,7 +222,7 @@ def mac_keychain_get(service: str, key: str) -> str | None:
 
 def mac_keychain_set(service: str, key: str, value: str) -> bool:
     """Write or update a generic password in macOS Keychain."""
-    if sys.platform != "darwin" or not shutil.which("security"):
+    if sys.platform != "darwin" or is_ios() or not shutil.which("security"):
         return False
     proc = subprocess.run(
         ["security", "add-generic-password", "-U", "-s", service, "-a", key, "-w", value],
@@ -217,7 +235,7 @@ def mac_keychain_set(service: str, key: str, value: str) -> bool:
 
 def mac_keychain_delete(service: str, key: str) -> bool:
     """Delete a generic password from macOS Keychain."""
-    if sys.platform != "darwin" or not shutil.which("security"):
+    if sys.platform != "darwin" or is_ios() or not shutil.which("security"):
         return False
     proc = subprocess.run(
         ["security", "delete-generic-password", "-s", service, "-a", key],
@@ -229,7 +247,7 @@ def mac_keychain_delete(service: str, key: str) -> bool:
 
 def linux_secret_get(service: str, key: str) -> str | None:
     """Read a secret from Linux SecretService via ``secret-tool``."""
-    if not sys.platform.startswith("linux") or not shutil.which("secret-tool"):
+    if not sys.platform.startswith("linux") or is_android() or not shutil.which("secret-tool"):
         return None
     proc = subprocess.run(
         ["secret-tool", "lookup", "service", service, "key", key],
@@ -243,7 +261,7 @@ def linux_secret_get(service: str, key: str) -> str | None:
 
 def linux_secret_set(service: str, key: str, value: str) -> bool:
     """Write a secret to Linux SecretService via ``secret-tool``."""
-    if not sys.platform.startswith("linux") or not shutil.which("secret-tool"):
+    if not sys.platform.startswith("linux") or is_android() or not shutil.which("secret-tool"):
         return False
     proc = subprocess.run(
         ["secret-tool", "store", f"--label={service} {key}", "service", service, "key", key],
@@ -257,7 +275,7 @@ def linux_secret_set(service: str, key: str, value: str) -> bool:
 
 def linux_secret_delete(service: str, key: str) -> bool:
     """Delete a secret from Linux SecretService via ``secret-tool``."""
-    if not sys.platform.startswith("linux") or not shutil.which("secret-tool"):
+    if not sys.platform.startswith("linux") or is_android() or not shutil.which("secret-tool"):
         return False
     proc = subprocess.run(
         ["secret-tool", "clear", "service", service, "key", key],
@@ -292,7 +310,7 @@ def _is_unprivileged_user() -> bool:
 def probe_systemd_creds(*, with_key: str = "auto") -> dict[str, object]:
     """Probe whether `systemd-creds` is both present AND able to encrypt for this UID."""
     sc_bin = shutil.which("systemd-creds")
-    if not sys.platform.startswith("linux") or not sc_bin:
+    if not sys.platform.startswith("linux") or is_android() or not sc_bin:
         return {
             "available": False,
             "usable": False,
@@ -353,15 +371,53 @@ def describe_platform_storage(
     shared_vault_dir: Path | None = None,
     systemd_creds_dir: Path | None = None,
 ) -> dict[str, object]:
-    """Describe active OS credential backends, live `systemd-creds` usability, AEAD & posture."""
+    """Describe active OS credential backends, mobile keystores, live `systemd-creds`, AEAD & posture."""
     cipher = active_cipher_info()
     sc_probe = probe_systemd_creds()
+    family = detect_platform_family()
+    mobile_ks_ok = False
     warnings: list[str] = []
 
-    if sys.platform == "win32":
+    if family == "ios":
+        mobile_ks_ok = ios_keychain_available()
+        if get_registered_mobile_backend("ios") is not None:
+            native = "iOS Keychain (registered host bridge)"
+        elif mobile_ks_ok:
+            native = "iOS Keychain (Security.framework / Secure Enclave)"
+        else:
+            native = "iOS Sandbox AEAD Vault (Library/Application Support)"
+        threat_model = (
+            "iOS Keychain items use kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly (hardware-encrypted "
+            "by Secure Enclave / Data Protection and excluded from unencrypted backups). Fallback AEAD files "
+            "live in app-sandboxed Library/Application Support (never iCloud Documents)."
+        )
+    elif family == "android":
+        mobile_ks_ok = android_keystore_available()
+        if get_registered_mobile_backend("android") is not None:
+            native = "Android Keystore (registered host bridge)"
+        elif (os.environ.get("KEY_KEEP_ANDROID_BRIDGE_CMD") or "").strip():
+            native = "Android Keystore (KEY_KEEP_ANDROID_BRIDGE_CMD)"
+        elif mobile_ks_ok:
+            native = "Android Keystore (TEE/StrongBox AES-256-GCM via JNI)"
+        else:
+            native = "Android App-Private FBE AEAD Vault (internal sandbox)"
+        threat_model = (
+            "Android Keystore keys reside in TEE/StrongBox hardware and never leave the secure element; "
+            "encrypted blobs and fallback AEAD vaults stay strictly inside FBE-protected app-private "
+            "internal storage (never /sdcard external storage)."
+        )
+    elif family == "windows":
         native = "Windows Credential Manager (advapi32)"
-    elif sys.platform == "darwin":
+        threat_model = (
+            "At-rest encryption protects against disk/snapshot/backup theft and cross-user reads. "
+            "Same-UID processes can decrypt stored credentials; isolate services with separate OS users or systemd LoadCredentialEncrypted=."
+        )
+    elif family == "macos":
         native = "macOS Keychain (security)" if shutil.which("security") else "macOS AEAD Vault"
+        threat_model = (
+            "At-rest encryption protects against disk/snapshot/backup theft and cross-user reads. "
+            "Same-UID processes can decrypt stored credentials; isolate services with separate OS users or systemd LoadCredentialEncrypted=."
+        )
     else:
         has_ss = bool(shutil.which("secret-tool") and os.environ.get("DBUS_SESSION_BUS_ADDRESS"))
         if has_ss:
@@ -374,6 +430,10 @@ def describe_platform_storage(
             warnings.append(f"systemd-creds present but cannot encrypt for this user: {sc_probe['error']}")
         else:
             native = "Linux headless AEAD Vault (requires KEY_KEEP_MASTER_KEY unless .master.key allowed)"
+        threat_model = (
+            "At-rest encryption protects against disk/snapshot/backup theft and cross-user reads. "
+            "Same-UID processes can decrypt stored credentials; isolate services with separate OS users or systemd LoadCredentialEncrypted=."
+        )
 
     if not cipher["vetted_aead"]:
         warnings.append(
@@ -385,9 +445,11 @@ def describe_platform_storage(
 
     return {
         "platform": sys.platform,
+        "platform_family": family,
         "uid": uid_val,
         "service": service,
         "native_backend": native,
+        "mobile_keystore_available": mobile_ks_ok,
         "aead": cipher["aead"],
         "vetted_aead": cipher["vetted_aead"],
         "kdf": cipher["kdf"],
@@ -399,10 +461,7 @@ def describe_platform_storage(
         "systemd_creds_dir": str(systemd_creds_dir or default_systemd_creds_dir(service)),
         "os_secrets_dir": str(os_secrets_dir or default_os_secrets_dir(service)),
         "shared_vault_dir": str(shared_vault_dir or default_shared_vault_dir()),
-        "threat_model": (
-            "At-rest encryption protects against disk/snapshot/backup theft and cross-user reads. "
-            "Same-UID processes can decrypt stored credentials; isolate services with separate OS users or systemd LoadCredentialEncrypted=."
-        ),
+        "threat_model": threat_model,
         "warnings": warnings,
     }
 
