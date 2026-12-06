@@ -587,6 +587,25 @@ def test_workflow_contract_bridge_and_cli(capsys: object) -> None:
     assert json.loads(out_next)["next_step_id"] == "quarantine_delete_part"
 
 
+def test_repo_map_bridge_and_cli(tmp_path: Path, monkeypatch: object, capsys: object) -> None:
+    """Verify `tanukura-hub` bridges native Rust `tanukura-map` via API and CLI."""
+    from tanukura_hub import REPO_MAP_SCHEMA_VERSION, find_tanukura_map_binary, map_query
+    from tanukura_hub.cli import main as hub_cli_main
+
+    monkeypatch.setenv("TANUKURA_BENTO_HOME", str(tmp_path / "bento_home"))  # type: ignore[attr-defined]
+    assert find_tanukura_map_binary() is not None
+
+    q = map_query("tanukura-bento-suite", "recommend_next_step", limit=3)
+    assert q["schema"] == REPO_MAP_SCHEMA_VERSION
+    assert q["matches"][0]["qualname"] == "recommend_next_step"
+
+    assert hub_cli_main(["map", "tanukura-bento-suite", "query", "recommend_next_step", "--json"]) == 0
+    parsed = json.loads(capsys.readouterr().out)  # type: ignore[attr-defined]
+    assert parsed["engine"] == "tanukura-map-rust"
+    assert parsed["matches"][0]["qualname"] == "recommend_next_step"
+
+
+
 
 
 

@@ -11,7 +11,8 @@ Read the root `../AGENTS.md` first. `tanukura-tools` hosts the Tanukura Bento Su
 `tanukura-hub` re-exports the canonical Tanukura tool-chaining contract (`tanukura.workflows/v1`) from `tanukura_bento.code_puppy.workflows`. Use it before chaining tools manually:
 - `tanukura-hub workflows --json` — full workflow manifest, Bento ports, and invariants.
 - `tanukura-hub workflow <id> --json` — exact ordered steps, entrypoints, confirmation gates, and failure transitions (`model-provision`, `model-dedup-adopt`, `cartridge-boot-hybrid`, `comfyui-easel-dispatch`, `artifact-integrity-audit`, `visual-asset-loop`).
-- `tanukura-hub next "<intent|workflow:step:outcome>" --json` — deterministic next-tool recommendation.
+- `tanukura-hub next "<intent|workflow:step:outcome>" [--resolve-code] --json` — deterministic next-tool recommendation (with live Rust code coordinates when `--resolve-code` is set).
+- `tanukura-hub map <repo> [query <q> | callers <sym> | audit] --json` — native Rust Python semantic repo map (`tanukura-tools/tanukura-map`) with incremental mtime+size cache.
 
 ## Verification
 Run the repo's checks/tests via `.\.venv\Scripts\python.exe` and `ruff check` (if installed) on every modified file before reporting done.
