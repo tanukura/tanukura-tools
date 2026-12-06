@@ -1214,31 +1214,63 @@ def compute_artifact_digests(
     source_path_or_bytes: str | Path | bytes,
     *,
     verify_expected: str | None = None,
+    chunk_size: int = 8 * 1024 * 1024,
 ) -> HashManifestReport:
-    """Compute NIST FIPS 180-4, FIPS 202, BLAKE2b, and W3C Subresource Integrity digests and optionally verify."""
+    """Compute NIST FIPS 180-4, FIPS 202, BLAKE2b, and W3C Subresource Integrity digests and optionally verify.
+
+    Streams file inputs in constant-memory chunks (`chunk_size`, default 8 MiB) so multi-gigabyte
+    AI model weights (`.safetensors`, `.gguf`, `.ckpt`) hash cleanly without exhausting RAM.
+    """
     findings: list[CryptoFinding] = []
+    h_sha256 = hashlib.sha256()
+    h_sha384 = hashlib.sha384()
+    h_sha512 = hashlib.sha512()
+    h_sha3_256 = hashlib.sha3_256()
+    h_sha3_512 = hashlib.sha3_512()
+    h_blake2b = hashlib.blake2b()
+    hashers = (h_sha256, h_sha384, h_sha512, h_sha3_256, h_sha3_512, h_blake2b)
+
+    file_target: Path | None = None
+    data: bytes | None = None
     if isinstance(source_path_or_bytes, bytes):
         data = source_path_or_bytes
         label = "<in-memory-bytes>"
     elif isinstance(source_path_or_bytes, Path):
-        data = source_path_or_bytes.read_bytes()
+        file_target = source_path_or_bytes
         label = str(source_path_or_bytes)
     else:
         raw_str = str(source_path_or_bytes)
         candidate = Path(raw_str)
         if len(raw_str) < 260 and "\n" not in raw_str and candidate.is_file():
-            data = candidate.read_bytes()
+            file_target = candidate
             label = str(candidate)
         else:
             data = raw_str.encode("utf-8")
             label = "<utf8-string>"
 
-    d_sha256 = hashlib.sha256(data).digest()
-    d_sha384 = hashlib.sha384(data).digest()
-    d_sha512 = hashlib.sha512(data).digest()
-    d_sha3_256 = hashlib.sha3_256(data).digest()
-    d_sha3_512 = hashlib.sha3_512(data).digest()
-    d_blake2b = hashlib.blake2b(data).digest()
+    byte_length = 0
+    if file_target is not None:
+        step = max(65536, int(chunk_size))
+        with file_target.open("rb") as fh:
+            while True:
+                buf = fh.read(step)
+                if not buf:
+                    break
+                byte_length += len(buf)
+                for h in hashers:
+                    h.update(buf)
+    else:
+        assert data is not None
+        byte_length = len(data)
+        for h in hashers:
+            h.update(data)
+
+    d_sha256 = h_sha256.digest()
+    d_sha384 = h_sha384.digest()
+    d_sha512 = h_sha512.digest()
+    d_sha3_256 = h_sha3_256.digest()
+    d_sha3_512 = h_sha3_512.digest()
+    d_blake2b = h_blake2b.digest()
 
     hex_map = {
         "sha256": d_sha256.hex(),
@@ -1289,7 +1321,7 @@ def compute_artifact_digests(
 
     return HashManifestReport(
         source_label=label,
-        byte_length=len(data),
+        byte_length=byte_length,
         sha256=hex_map["sha256"],
         sha384=hex_map["sha384"],
         sha512=hex_map["sha512"],
