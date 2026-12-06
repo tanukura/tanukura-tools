@@ -1,0 +1,1043 @@
+{
+  "ok": true,
+  "schema": "tanukura.manifest/v1",
+  "total_groups": 6,
+  "total_tools": 23,
+  "group_ids": [
+    "visual_and_3d",
+    "security_and_identity",
+    "web_and_networking",
+    "compute_and_sandboxing",
+    "media_and_documents",
+    "code_and_governance"
+  ],
+  "groups": [
+    {
+      "id": "visual_and_3d",
+      "title": "3D, Imaging, Vector & Layout Tools",
+      "summary": "Raster/SVG creation & visual diff, HTML/TUI/WCAG layout auditing, 3D CAD/meshes, and ComfyUI generative studio.",
+      "subgroups": [
+        "imaging_and_vector",
+        "layout_and_wcag",
+        "3d_and_cad",
+        "generative_studio"
+      ],
+      "tool_count": 4,
+      "subgroups_detail": [
+        {
+          "id": "imaging_and_vector",
+          "tools": [
+            {
+              "id": "chroma-canon",
+              "name": "Chroma Canon",
+              "group": "visual_and_3d",
+              "subgroup": "imaging_and_vector",
+              "kind": "cartridge",
+              "repo_path": "tanukura-tools/chroma-canon",
+              "summary": "SVG authoring/validation/rendering, raster image creation/editing/conversion, and visual diff.",
+              "when_to_use": "Create, edit, convert, validate, or visually inspect SVGs and PNG/JPG/WebP images.",
+              "keywords": [
+                "svg",
+                "png",
+                "image",
+                "raster",
+                "icon",
+                "logo",
+                "render",
+                "visual diff",
+                "chroma"
+              ],
+              "entry_surface": {
+                "slash": "/t image | /t svg",
+                "cli": "chroma-canon",
+                "mcp": "svg_create, svg_edit, svg_validate, svg_render_feedback, image_create, image_edit, image_inspect, image_convert, image_visual_diff",
+                "http": "",
+                "resource_uri": "bento://standards/chroma-canon"
+              },
+              "loadout_cartridge_id": "chroma-canon",
+              "safety_tier": "local_write",
+              "platforms": [
+                "windows",
+                "macos",
+                "linux"
+              ],
+              "workflows": [
+                "visual-asset-loop",
+                "comfyui-easel-dispatch"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "layout_and_wcag",
+          "tools": [
+            {
+              "id": "layout-lens",
+              "name": "Layout Lens",
+              "group": "visual_and_3d",
+              "subgroup": "layout_and_wcag",
+              "kind": "cartridge",
+              "repo_path": "tanukura-tools/layout-lens",
+              "summary": "WCAG contrast audits, HTML/CSS box collision checks, TUI layout audits, and attention heatmaps.",
+              "when_to_use": "Audit HTML, email, CSS boxes, TUI panels, or color contrast against WCAG AA/AAA.",
+              "keywords": [
+                "layout",
+                "wcag",
+                "contrast",
+                "css",
+                "html",
+                "email",
+                "tui",
+                "heatmap",
+                "overlap",
+                "accessibility"
+              ],
+              "entry_surface": {
+                "slash": "/t layout",
+                "cli": "layout-lens",
+                "mcp": "layout_audit_html, layout_audit_boxes, layout_audit_tui, layout_wcag_contrast, layout_render_heatmap",
+                "http": "",
+                "resource_uri": "bento://standards/layout-lens"
+              },
+              "loadout_cartridge_id": "layout-lens",
+              "safety_tier": "read_only",
+              "platforms": [
+                "windows",
+                "macos",
+                "linux"
+              ],
+              "workflows": [
+                "visual-asset-loop"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "3d_and_cad",
+          "tools": [
+            {
+              "id": "mesh-marshal",
+              "name": "Mesh Marshal",
+              "group": "visual_and_3d",
+              "subgroup": "3d_and_cad",
+              "kind": "cartridge",
+              "repo_path": "tanukura-tools/mesh-marshal",
+              "summary": "3D mesh/CAD inspection, manifold validation, format conversion (STL/OBJ/glTF/STEP), and previews.",
+              "when_to_use": "Inspect, repair, validate, convert, or preview 3D models, CAD meshes, or glTF/STL/OBJ assets.",
+              "keywords": [
+                "3d",
+                "mesh",
+                "cad",
+                "stl",
+                "obj",
+                "gltf",
+                "glb",
+                "manifold",
+                "geometry",
+                "model"
+              ],
+              "entry_surface": {
+                "slash": "/t mesh",
+                "cli": "mesh-marshal",
+                "mcp": "mesh_* (enable cartridge `mesh-marshal`)",
+                "http": "",
+                "resource_uri": "bento://standards/mesh-marshal"
+              },
+              "loadout_cartridge_id": "mesh-marshal",
+              "safety_tier": "local_write",
+              "platforms": [
+                "windows",
+                "macos",
+                "linux"
+              ],
+              "workflows": []
+            }
+          ]
+        },
+        {
+          "id": "generative_studio",
+          "tools": [
+            {
+              "id": "tanukura-easel",
+              "name": "Tanukura Easel",
+              "group": "visual_and_3d",
+              "subgroup": "generative_studio",
+              "kind": "platform_service",
+              "repo_path": "tanukura-easel",
+              "summary": "ComfyUI / generative studio dispatch bridge (:8188 / :8189 / :18190) paired with ROM Genie Cheat Codes.",
+              "when_to_use": "Run ComfyUI image/video generation workflows once model weights are provisioned.",
+              "keywords": [
+                "comfyui",
+                "easel",
+                "flux",
+                "diffusion",
+                "checkpoint",
+                "lora",
+                "cheat code",
+                "generative"
+              ],
+              "entry_surface": {
+                "slash": "",
+                "cli": "",
+                "mcp": "",
+                "http": "http://127.0.0.1:8188 | :8189 | :18190",
+                "resource_uri": ""
+              },
+              "loadout_cartridge_id": null,
+              "safety_tier": "local_write",
+              "platforms": [
+                "windows",
+                "macos",
+                "linux"
+              ],
+              "workflows": [
+                "comfyui-easel-dispatch"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "security_and_identity",
+      "title": "Security, Cryptography, Secrets & OAuth Tools",
+      "summary": "Streaming SHA-256/JWT/PEM/SBOM verification, cross-platform OS vaults (Win/Mac/Linux/Android/iOS), and human-in-the-loop OAuth 2.0.",
+      "subgroups": [
+        "cryptography_and_integrity",
+        "secrets_and_oauth"
+      ],
+      "tool_count": 2,
+      "subgroups_detail": [
+        {
+          "id": "cryptography_and_integrity",
+          "tools": [
+            {
+              "id": "cipher-crest",
+              "name": "Cipher Crest",
+              "group": "security_and_identity",
+              "subgroup": "cryptography_and_integrity",
+              "kind": "cartridge",
+              "repo_path": "tanukura-tools/cipher-crest",
+              "summary": "Streaming 8 MiB SHA-256/SRI hashing, JWT/JWS/PEM inspection, CycloneDX SBOM checks, and AEAD envelopes.",
+              "when_to_use": "Verify SHA-256 digests on multi-GB weights/artifacts, inspect JWTs/PEM certs, or audit SBOMs.",
+              "keywords": [
+                "sha256",
+                "hash",
+                "checksum",
+                "sri",
+                "jwt",
+                "jws",
+                "pem",
+                "tls",
+                "sbom",
+                "crypto",
+                "signature"
+              ],
+              "entry_surface": {
+                "slash": "/t cipher",
+                "cli": "cipher-crest",
+                "mcp": "cipher_* (enable cartridge `cipher-crest`)",
+                "http": "",
+                "resource_uri": "bento://standards/cipher-crest"
+              },
+              "loadout_cartridge_id": "cipher-crest",
+              "safety_tier": "read_only",
+              "platforms": [
+                "windows",
+                "macos",
+                "linux"
+              ],
+              "workflows": [
+                "artifact-integrity-audit",
+                "model-provision"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "secrets_and_oauth",
+          "tools": [
+            {
+              "id": "key-keep",
+              "name": "Key Keep",
+              "group": "security_and_identity",
+              "subgroup": "secrets_and_oauth",
+              "kind": "tool",
+              "repo_path": "tanukura-tools/key-keep",
+              "summary": "Zero-dependency OS credential vault (Win/Mac/Linux/Android/iOS) + OAuth 2.0 Device Flow (RFC 8628) & Loopback PKCE (RFC 7636).",
+              "when_to_use": "Check OAuth status, connect to external sites via human-approved Device Flow/PKCE, or inject vault secrets without ever reading raw tokens.",
+              "keywords": [
+                "oauth",
+                "login",
+                "secret",
+                "vault",
+                "keychain",
+                "keystore",
+                "token",
+                "github",
+                "google",
+                "pkce",
+                "device flow",
+                "android",
+                "ios",
+                "credentials"
+              ],
+              "entry_surface": {
+                "slash": "/t oauth [providers|login|status|refresh|logout]",
+                "cli": "key-keep | bento oauth | tanukura-hub oauth",
+                "mcp": "tanukura_bento_loadout(action='oauth_providers'|'oauth_status')",
+                "http": "GET /api/hub/oauth/{providers,status,status/{provider}}",
+                "resource_uri": "bento://oauth/status"
+              },
+              "loadout_cartridge_id": null,
+              "safety_tier": "human_confirm_required",
+              "platforms": [
+                "windows",
+                "macos",
+                "linux",
+                "android",
+                "ios"
+              ],
+              "workflows": [
+                "agent-oauth-connect"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "web_and_networking",
+      "title": "Web, Networking, Sockets & Live Stream Tools",
+      "summary": "Browser automation/scraping, web portal UI, real-time WebSocket/console telemetry, and live stream drift monitoring.",
+      "subgroups": [
+        "web_and_browser",
+        "sockets_and_rpc",
+        "stream_monitoring"
+      ],
+      "tool_count": 4,
+      "subgroups_detail": [
+        {
+          "id": "web_and_browser",
+          "tools": [
+            {
+              "id": "web-weaver",
+              "name": "Web Weaver",
+              "group": "web_and_networking",
+              "subgroup": "web_and_browser",
+              "kind": "tool",
+              "repo_path": "tanukura-tools/web-weaver",
+              "summary": "Structured web crawling, authenticated fetching (backed by key-keep), and content extraction.",
+              "when_to_use": "Fetch, crawl, extract, or automate web pages using scoped credentials from key-keep.",
+              "keywords": [
+                "web",
+                "http",
+                "crawl",
+                "scrape",
+                "fetch",
+                "browser",
+                "url",
+                "site"
+              ],
+              "entry_surface": {
+                "slash": "",
+                "cli": "web-weaver",
+                "mcp": "",
+                "http": "",
+                "resource_uri": ""
+              },
+              "loadout_cartridge_id": null,
+              "safety_tier": "network_egress",
+              "platforms": [
+                "windows",
+                "macos",
+                "linux"
+              ],
+              "workflows": []
+            },
+            {
+              "id": "tanukura-web",
+              "name": "Tanukura Web",
+              "group": "web_and_networking",
+              "subgroup": "web_and_browser",
+              "kind": "platform_service",
+              "repo_path": "tanukura-web",
+              "summary": "Public & studio web frontend / portal for the Tanukura ecosystem.",
+              "when_to_use": "Work on the Tanukura website, landing pages, or web portal UI.",
+              "keywords": [
+                "website",
+                "frontend",
+                "web",
+                "portal",
+                "docs",
+                "ui"
+              ],
+              "entry_surface": {
+                "slash": "",
+                "cli": "",
+                "mcp": "",
+                "http": "",
+                "resource_uri": ""
+              },
+              "loadout_cartridge_id": null,
+              "safety_tier": "local_write",
+              "platforms": [
+                "windows",
+                "macos",
+                "linux"
+              ],
+              "workflows": []
+            }
+          ]
+        },
+        {
+          "id": "sockets_and_rpc",
+          "tools": [
+            {
+              "id": "tanukura-sockets",
+              "name": "Tanukura Sockets",
+              "group": "web_and_networking",
+              "subgroup": "sockets_and_rpc",
+              "kind": "platform_service",
+              "repo_path": "tanukura-sockets",
+              "summary": "Permissive MIT real-time socket/WebSocket live client and console telemetry bridge.",
+              "when_to_use": "Stream live events, inspect real-time socket telemetry, or connect desktop/console clients.",
+              "keywords": [
+                "socket",
+                "websocket",
+                "realtime",
+                "stream",
+                "network",
+                "rpc",
+                "telemetry",
+                "live"
+              ],
+              "entry_surface": {
+                "slash": "",
+                "cli": "",
+                "mcp": "",
+                "http": "",
+                "resource_uri": ""
+              },
+              "loadout_cartridge_id": null,
+              "safety_tier": "network_egress",
+              "platforms": [
+                "windows",
+                "macos",
+                "linux"
+              ],
+              "workflows": []
+            }
+          ]
+        },
+        {
+          "id": "stream_monitoring",
+          "tools": [
+            {
+              "id": "stream-steward",
+              "name": "Stream Steward",
+              "group": "web_and_networking",
+              "subgroup": "stream_monitoring",
+              "kind": "tool",
+              "repo_path": "tanukura-tools/stream-steward",
+              "summary": "Signed Tier-3 cartridge (:8770) for real-time stream drift detection and telemetry stewardship.",
+              "when_to_use": "Monitor live data/inference streams for drift, anomalies, or quality regressions.",
+              "keywords": [
+                "stream",
+                "drift",
+                "monitor",
+                "anomaly",
+                "events",
+                "steward",
+                "8770"
+              ],
+              "entry_surface": {
+                "slash": "",
+                "cli": "stream-steward",
+                "mcp": "",
+                "http": "http://127.0.0.1:8770",
+                "resource_uri": ""
+              },
+              "loadout_cartridge_id": null,
+              "safety_tier": "read_only",
+              "platforms": [
+                "windows",
+                "macos",
+                "linux"
+              ],
+              "workflows": []
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "compute_and_sandboxing",
+      "title": "Compute, GPU Cluster, Model Vault & Sandboxing",
+      "summary": "Local GPU + GB10 Spark cluster orchestration, zero-copy model vault deduplication, MicroVMs, and durable rootless Linux /sandbox.",
+      "subgroups": [
+        "gpu_and_llm_cluster",
+        "model_vault",
+        "microvm_and_sandbox"
+      ],
+      "tool_count": 4,
+      "subgroups_detail": [
+        {
+          "id": "gpu_and_llm_cluster",
+          "tools": [
+            {
+              "id": "tanukura-tensor",
+              "name": "Tanukura Tensor",
+              "group": "compute_and_sandboxing",
+              "subgroup": "gpu_and_llm_cluster",
+              "kind": "platform_service",
+              "repo_path": "tanukura-tensor",
+              "summary": "Hybrid GB10 Spark cluster + local 5060 Ti GPU orchestration, dry-run swap planning, and ContextPack compiler.",
+              "when_to_use": "Inspect GPU VRAM/thermals, list loaded cluster models, plan safe local GPU swaps, or compile ContextPacks.",
+              "keywords": [
+                "gpu",
+                "vram",
+                "gb10",
+                "spark",
+                "tensor",
+                "vllm",
+                "llm",
+                "swap",
+                "cluster",
+                "contextpack",
+                "5060"
+              ],
+              "entry_surface": {
+                "slash": "/t tensor [status|models|plan|swap|unload|temp]",
+                "cli": "tanukura-tensor",
+                "mcp": "tanukura-tensor MCP (`serve-mcp`)",
+                "http": "http://127.0.0.1:8766",
+                "resource_uri": ""
+              },
+              "loadout_cartridge_id": null,
+              "safety_tier": "human_confirm_required",
+              "platforms": [
+                "windows",
+                "macos",
+                "linux"
+              ],
+              "workflows": [
+                "cartridge-boot-hybrid"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "model_vault",
+          "tools": [
+            {
+              "id": "model-mapper",
+              "name": "Model Mapper",
+              "group": "compute_and_sandboxing",
+              "subgroup": "model_vault",
+              "kind": "tool",
+              "repo_path": "tanukura-tools/model-mapper",
+              "summary": "Signed Tier-3 cartridge for zero-copy NTFS/POSIX hard-linking and adopting weights into the central Model Vault (F:\\MODELS).",
+              "when_to_use": "Resolve, adopt, deduplicate, or hard-link safetensors/GGUF/ckpt model weights with zero disk duplication.",
+              "keywords": [
+                "model",
+                "weights",
+                "safetensors",
+                "gguf",
+                "hardlink",
+                "dedup",
+                "adopt",
+                "vault",
+                "huggingface",
+                "comfyui"
+              ],
+              "entry_surface": {
+                "slash": "",
+                "cli": "model-mapper",
+                "mcp": "",
+                "http": "",
+                "resource_uri": ""
+              },
+              "loadout_cartridge_id": null,
+              "safety_tier": "local_write",
+              "platforms": [
+                "windows",
+                "macos",
+                "linux"
+              ],
+              "workflows": [
+                "model-provision",
+                "model-dedup-adopt"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "microvm_and_sandbox",
+          "tools": [
+            {
+              "id": "vm-vanguard",
+              "name": "VM Vanguard",
+              "group": "compute_and_sandboxing",
+              "subgroup": "microvm_and_sandbox",
+              "kind": "cartridge",
+              "repo_path": "tanukura-tools/vm-vanguard",
+              "summary": "Isolated MicroVM provisioning, snapshotting, and ontology-governed execution sandboxes.",
+              "when_to_use": "Provision or manage isolated MicroVMs for high-isolation untrusted workloads.",
+              "keywords": [
+                "vm",
+                "microvm",
+                "firecracker",
+                "isolation",
+                "hypervisor",
+                "vanguard"
+              ],
+              "entry_surface": {
+                "slash": "/t vm",
+                "cli": "vm-vanguard",
+                "mcp": "vm_* (enable cartridge `vm-vanguard`)",
+                "http": "",
+                "resource_uri": "bento://standards/vm-vanguard"
+              },
+              "loadout_cartridge_id": "vm-vanguard",
+              "safety_tier": "privileged_exec",
+              "platforms": [
+                "windows",
+                "macos",
+                "linux"
+              ],
+              "workflows": []
+            },
+            {
+              "id": "tanukura-sandbox",
+              "name": "Tanukura Sandbox",
+              "group": "compute_and_sandboxing",
+              "subgroup": "microvm_and_sandbox",
+              "kind": "tool",
+              "repo_path": "tanukura-tools/tanukura-sandbox",
+              "summary": "Durable rootless Podman Linux /sandbox with tini PID 1 graceful SIGTERM, clang 18, atomic leases, and :ro host mounts.",
+              "when_to_use": "Run Linux-only builds, C/C++/Rust/Python AOT tests (e.g. imre, flare-heliopause, nccl), or isolated shell checks on Windows/macOS.",
+              "keywords": [
+                "sandbox",
+                "podman",
+                "linux",
+                "container",
+                "clang",
+                "imre",
+                "build",
+                "isolated",
+                "tini",
+                "sigterm"
+              ],
+              "entry_surface": {
+                "slash": "/t sandbox [doctor|build|run|stop|cleanup]",
+                "cli": "tanukura-sandbox | tanukura-hub sandbox",
+                "mcp": "tanukura_bento_loadout(action='sandbox_doctor'|'sandbox_run')",
+                "http": "",
+                "resource_uri": ""
+              },
+              "loadout_cartridge_id": null,
+              "safety_tier": "privileged_exec",
+              "platforms": [
+                "windows",
+                "macos",
+                "linux"
+              ],
+              "workflows": []
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "media_and_documents",
+      "title": "Audio, Documents & Wire Schema Tools",
+      "summary": "Audio/MIDI synthesis & waveform rendering, PDF/Office document generation & inspection, and Protobuf/JSON/OpenAPI schema authoring.",
+      "subgroups": [
+        "audio_and_midi",
+        "documents_and_pdf",
+        "schemas_and_contracts"
+      ],
+      "tool_count": 3,
+      "subgroups_detail": [
+        {
+          "id": "audio_and_midi",
+          "tools": [
+            {
+              "id": "sonic-synthesis",
+              "name": "Sonic Synthesis",
+              "group": "media_and_documents",
+              "subgroup": "audio_and_midi",
+              "kind": "cartridge",
+              "repo_path": "tanukura-tools/sonic-synthesis",
+              "summary": "Audio/MIDI synthesis, loudness/LUFS analysis, spectrogram/waveform rendering, and format conversion.",
+              "when_to_use": "Generate, analyze, inspect, convert, or visually plot WAV/MP3/FLAC audio or MIDI files.",
+              "keywords": [
+                "audio",
+                "midi",
+                "sound",
+                "wav",
+                "waveform",
+                "spectrogram",
+                "lufs",
+                "tts",
+                "music",
+                "sonic"
+              ],
+              "entry_surface": {
+                "slash": "/t audio",
+                "cli": "sonic-synthesis",
+                "mcp": "audio_* (enable cartridge `sonic-synthesis`)",
+                "http": "",
+                "resource_uri": "bento://standards/sonic-synthesis"
+              },
+              "loadout_cartridge_id": "sonic-synthesis",
+              "safety_tier": "local_write",
+              "platforms": [
+                "windows",
+                "macos",
+                "linux"
+              ],
+              "workflows": []
+            }
+          ]
+        },
+        {
+          "id": "documents_and_pdf",
+          "tools": [
+            {
+              "id": "folio-forge",
+              "name": "Folio Forge",
+              "group": "media_and_documents",
+              "subgroup": "documents_and_pdf",
+              "kind": "cartridge",
+              "repo_path": "tanukura-tools/folio-forge",
+              "summary": "PDF, DOCX, XLSX, PPTX, and typographic document authoring, rendering, and page inspection.",
+              "when_to_use": "Create, inspect, render, or audit PDFs, Word docs, spreadsheets, slide decks, or reports.",
+              "keywords": [
+                "pdf",
+                "docx",
+                "xlsx",
+                "pptx",
+                "office",
+                "document",
+                "report",
+                "folio",
+                "slides"
+              ],
+              "entry_surface": {
+                "slash": "/t folio",
+                "cli": "folio-forge",
+                "mcp": "folio_* (enable cartridge `folio-forge`)",
+                "http": "",
+                "resource_uri": "bento://standards/folio-forge"
+              },
+              "loadout_cartridge_id": "folio-forge",
+              "safety_tier": "local_write",
+              "platforms": [
+                "windows",
+                "macos",
+                "linux"
+              ],
+              "workflows": []
+            }
+          ]
+        },
+        {
+          "id": "schemas_and_contracts",
+          "tools": [
+            {
+              "id": "schema-smith",
+              "name": "Schema Smith",
+              "group": "media_and_documents",
+              "subgroup": "schemas_and_contracts",
+              "kind": "cartridge",
+              "repo_path": "tanukura-tools/schema-smith",
+              "summary": "JSON Schema, OpenAPI, Protobuf, and wire-contract validation, diffing, and code generation.",
+              "when_to_use": "Design, validate, diff, or compile JSON Schema, OpenAPI, Protobuf, or wire schemas.",
+              "keywords": [
+                "schema",
+                "jsonschema",
+                "openapi",
+                "protobuf",
+                "proto3",
+                "contract",
+                "wire",
+                "zod",
+                "wit"
+              ],
+              "entry_surface": {
+                "slash": "/t schema",
+                "cli": "schema-smith",
+                "mcp": "schema_* (enable cartridge `schema-smith`)",
+                "http": "",
+                "resource_uri": "bento://standards/schema-smith"
+              },
+              "loadout_cartridge_id": "schema-smith",
+              "safety_tier": "read_only",
+              "platforms": [
+                "windows",
+                "macos",
+                "linux"
+              ],
+              "workflows": []
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "code_and_governance",
+      "title": "Code Intelligence, PR Review, Formal Proofs & Platform Hub",
+      "summary": "Native Rust Python AST repo-map, automated PR auditing, Lean 4 / formal verification, and the Bento Control Plane & TUI.",
+      "subgroups": [
+        "repo_intelligence",
+        "code_review",
+        "formal_verification",
+        "hub_and_tui"
+      ],
+      "tool_count": 6,
+      "subgroups_detail": [
+        {
+          "id": "repo_intelligence",
+          "tools": [
+            {
+              "id": "tanukura-map",
+              "name": "Tanukura Map",
+              "group": "code_and_governance",
+              "subgroup": "repo_intelligence",
+              "kind": "tool",
+              "repo_path": "tanukura-tools/tanukura-map",
+              "summary": "Native Rust semantic Python AST indexer: module exports, typed signatures, line ranges, reverse callers, and AP-DUR-001 audits.",
+              "when_to_use": "Find symbols, signatures, callers, or durability issues across any TANUKURA repo in milliseconds before reading raw files.",
+              "keywords": [
+                "map",
+                "ast",
+                "rust",
+                "symbol",
+                "callers",
+                "index",
+                "search",
+                "audit",
+                "ap-dur-001",
+                "repo"
+              ],
+              "entry_surface": {
+                "slash": "/t map <repo|all> [query|callers|audit] [--json]",
+                "cli": "tanukura-map | tanukura-hub map",
+                "mcp": "tanukura_bento_loadout(action='repo_map')",
+                "http": "GET /api/hub/map/{repo}[/query|/callers|/audit]",
+                "resource_uri": "bento://map/{repo}"
+              },
+              "loadout_cartridge_id": null,
+              "safety_tier": "read_only",
+              "platforms": [
+                "windows",
+                "macos",
+                "linux"
+              ],
+              "workflows": []
+            }
+          ]
+        },
+        {
+          "id": "code_review",
+          "tools": [
+            {
+              "id": "pr-proctor",
+              "name": "PR Proctor",
+              "group": "code_and_governance",
+              "subgroup": "code_review",
+              "kind": "tool",
+              "repo_path": "tanukura-tools/pr-proctor",
+              "summary": "Signed Tier-3 cartridge (:8765) for automated PR review, patch verification, and diff governance.",
+              "when_to_use": "Review pull requests, verify patches, or run automated PR quality gates.",
+              "keywords": [
+                "pr",
+                "pull request",
+                "review",
+                "diff",
+                "patch",
+                "proctor",
+                "8765"
+              ],
+              "entry_surface": {
+                "slash": "",
+                "cli": "pr-proctor",
+                "mcp": "",
+                "http": "http://127.0.0.1:8765",
+                "resource_uri": ""
+              },
+              "loadout_cartridge_id": null,
+              "safety_tier": "read_only",
+              "platforms": [
+                "windows",
+                "macos",
+                "linux"
+              ],
+              "workflows": []
+            }
+          ]
+        },
+        {
+          "id": "formal_verification",
+          "tools": [
+            {
+              "id": "axiom-arbiter",
+              "name": "Axiom Arbiter",
+              "group": "code_and_governance",
+              "subgroup": "formal_verification",
+              "kind": "cartridge",
+              "repo_path": "tanukura-tools/axiom-arbiter",
+              "summary": "Lean 4 kernel formal verification, mathematical proof checking, and seeded numerical invariants.",
+              "when_to_use": "Verify formal proofs, check Lean 4 theorems, or audit mathematical invariants.",
+              "keywords": [
+                "lean",
+                "proof",
+                "axiom",
+                "formal",
+                "math",
+                "theorem",
+                "verify",
+                "arbiter"
+              ],
+              "entry_surface": {
+                "slash": "/axiom",
+                "cli": "axiom-arbiter",
+                "mcp": "axiom_* (enable cartridge `axiom-arbiter`)",
+                "http": "",
+                "resource_uri": "bento://standards/axiom-arbiter"
+              },
+              "loadout_cartridge_id": "axiom-arbiter",
+              "safety_tier": "read_only",
+              "platforms": [
+                "windows",
+                "macos",
+                "linux"
+              ],
+              "workflows": []
+            }
+          ]
+        },
+        {
+          "id": "hub_and_tui",
+          "tools": [
+            {
+              "id": "tanukura-hub",
+              "name": "Tanukura Hub",
+              "group": "code_and_governance",
+              "subgroup": "hub_and_tui",
+              "kind": "tool",
+              "repo_path": "tanukura-tools/tanukura-hub",
+              "summary": "Zero-port standalone CLI (`tanukura-hub` / `thub`) routing `/t` commands, workflows, repo-map, sandbox, and OAuth.",
+              "when_to_use": "Run any `/t` hub command directly from a terminal or automation script.",
+              "keywords": [
+                "hub",
+                "thub",
+                "cli",
+                "slash",
+                "router",
+                "workflows"
+              ],
+              "entry_surface": {
+                "slash": "/t | /tanukura | /狸",
+                "cli": "tanukura-hub | thub",
+                "mcp": "",
+                "http": "",
+                "resource_uri": ""
+              },
+              "loadout_cartridge_id": null,
+              "safety_tier": "read_only",
+              "platforms": [
+                "windows",
+                "macos",
+                "linux"
+              ],
+              "workflows": []
+            },
+            {
+              "id": "tanukura-bento-suite",
+              "name": "Tanukura Bento Suite",
+              "group": "code_and_governance",
+              "subgroup": "hub_and_tui",
+              "kind": "platform_service",
+              "repo_path": "tanukura-bento-suite",
+              "summary": "Platform control plane: MCP 2025-06-18 server, canonical workflows (`tanukura.workflows/v1`), Bento Hub (:8760), conformance (`bento conform`), and multi-harness installer.",
+              "when_to_use": "Orchestrate multi-tool workflows, switch cartridge loadouts, verify cartridge conformance/signatures, or install into AI harnesses.",
+              "keywords": [
+                "bento",
+                "mcp",
+                "workflow",
+                "loadout",
+                "preset",
+                "conform",
+                "sign",
+                "guard",
+                "install",
+                "manifest"
+              ],
+              "entry_surface": {
+                "slash": "/t workflows | /t next | /t manifest | /t preset | /t bento",
+                "cli": "bento | tanukura-mcp",
+                "mcp": "tanukura_bento_loadout",
+                "http": "http://127.0.0.1:8760/api/hub/* | /mcp",
+                "resource_uri": "bento://manifest"
+              },
+              "loadout_cartridge_id": null,
+              "safety_tier": "local_write",
+              "platforms": [
+                "windows",
+                "macos",
+                "linux"
+              ],
+              "workflows": [
+                "model-provision",
+                "model-dedup-adopt",
+                "cartridge-boot-hybrid",
+                "comfyui-easel-dispatch",
+                "artifact-integrity-audit",
+                "visual-asset-loop",
+                "agent-oauth-connect"
+              ]
+            },
+            {
+              "id": "tanukura-tui",
+              "name": "Tanukura TUI",
+              "group": "code_and_governance",
+              "subgroup": "hub_and_tui",
+              "kind": "platform_service",
+              "repo_path": "tanukura-tui",
+              "summary": "Japanese craft terminal UI engine: Bento cards, Wagara themes, Compute & Storage Bento, ROM Genie panel, and live telemetry pills.",
+              "when_to_use": "Build or customize interactive terminal dashboards, Bento widgets, themes, or telemetry panels.",
+              "keywords": [
+                "tui",
+                "terminal",
+                "theme",
+                "wagara",
+                "dashboard",
+                "rom genie",
+                "bento card"
+              ],
+              "entry_surface": {
+                "slash": "/t tui | /t dash | /t theme",
+                "cli": "",
+                "mcp": "",
+                "http": "",
+                "resource_uri": ""
+              },
+              "loadout_cartridge_id": null,
+              "safety_tier": "read_only",
+              "platforms": [
+                "windows",
+                "macos",
+                "linux"
+              ],
+              "workflows": []
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "skim_index": "狸 Tanukura Tool Manifest (tanukura.manifest/v1 · 23 tools across 6 groups)\n  Tip: `/t manifest <group> --json` or MCP `bento://manifest/<group>` for full schemas.\n\n[visual_and_3d] 3D, Imaging, Vector & Layout Tools (4)\n    - chroma-canon       (imaging_and_vector) [cartridge:chroma-canon] · Create, edit, convert, validate, or visually inspect SVGs and PNG/JPG/WebP images. -> /t image | /t svg\n    - layout-lens        (layout_and_wcag) [cartridge:layout-lens] · Audit HTML, email, CSS boxes, TUI panels, or color contrast against WCAG AA/AAA. -> /t layout\n    - mesh-marshal       (3d_and_cad) [cartridge:mesh-marshal] · Inspect, repair, validate, convert, or preview 3D models, CAD meshes, or glTF/STL/OBJ assets. -> /t mesh\n    - tanukura-easel     (generative_studio) [always-on] · Run ComfyUI image/video generation workflows once model weights are provisioned. -> http://127.0.0.1:8188 | :8189 | :18190\n\n[security_and_identity] Security, Cryptography, Secrets & OAuth Tools (2)\n    - cipher-crest       (cryptography_and_integrity) [cartridge:cipher-crest] · Verify SHA-256 digests on multi-GB weights/artifacts, inspect JWTs/PEM certs, or audit SBOMs. -> /t cipher\n    - key-keep           (secrets_and_oauth) [always-on] · Check OAuth status, connect to external sites via human-approved Device Flow/PKCE, or inject vault secrets without ever reading raw tokens. -> /t oauth [providers|login|status|refresh|logout]\n\n[web_and_networking] Web, Networking, Sockets & Live Stream Tools (4)\n    - web-weaver         (web_and_browser) [always-on] · Fetch, crawl, extract, or automate web pages using scoped credentials from key-keep. -> web-weaver\n    - tanukura-web       (web_and_browser) [always-on] · Work on the Tanukura website, landing pages, or web portal UI. -> tanukura-web\n    - tanukura-sockets   (sockets_and_rpc) [always-on] · Stream live events, inspect real-time socket telemetry, or connect desktop/console clients. -> tanukura-sockets\n    - stream-steward     (stream_monitoring) [always-on] · Monitor live data/inference streams for drift, anomalies, or quality regressions. -> stream-steward\n\n[compute_and_sandboxing] Compute, GPU Cluster, Model Vault & Sandboxing (4)\n    - tanukura-tensor    (gpu_and_llm_cluster) [always-on] · Inspect GPU VRAM/thermals, list loaded cluster models, plan safe local GPU swaps, or compile ContextPacks. -> /t tensor [status|models|plan|swap|unload|temp]\n    - model-mapper       (model_vault) [always-on] · Resolve, adopt, deduplicate, or hard-link safetensors/GGUF/ckpt model weights with zero disk duplication. -> model-mapper\n    - vm-vanguard        (microvm_and_sandbox) [cartridge:vm-vanguard] · Provision or manage isolated MicroVMs for high-isolation untrusted workloads. -> /t vm\n    - tanukura-sandbox   (microvm_and_sandbox) [always-on] · Run Linux-only builds, C/C++/Rust/Python AOT tests (e.g. imre, flare-heliopause, nccl), or isolated shell checks on Windows/macOS. -> /t sandbox [doctor|build|run|stop|cleanup]\n\n[media_and_documents] Audio, Documents & Wire Schema Tools (3)\n    - sonic-synthesis    (audio_and_midi) [cartridge:sonic-synthesis] · Generate, analyze, inspect, convert, or visually plot WAV/MP3/FLAC audio or MIDI files. -> /t audio\n    - folio-forge        (documents_and_pdf) [cartridge:folio-forge] · Create, inspect, render, or audit PDFs, Word docs, spreadsheets, slide decks, or reports. -> /t folio\n    - schema-smith       (schemas_and_contracts) [cartridge:schema-smith] · Design, validate, diff, or compile JSON Schema, OpenAPI, Protobuf, or wire schemas. -> /t schema\n\n[code_and_governance] Code Intelligence, PR Review, Formal Proofs & Platform Hub (6)\n    - tanukura-map       (repo_intelligence) [always-on] · Find symbols, signatures, callers, or durability issues across any TANUKURA repo in milliseconds before reading raw files. -> /t map <repo|all> [query|callers|audit] [--json]\n    - pr-proctor         (code_review) [always-on] · Review pull requests, verify patches, or run automated PR quality gates. -> pr-proctor\n    - axiom-arbiter      (formal_verification) [cartridge:axiom-arbiter] · Verify formal proofs, check Lean 4 theorems, or audit mathematical invariants. -> /axiom\n    - tanukura-hub       (hub_and_tui) [always-on] · Run any `/t` hub command directly from a terminal or automation script. -> /t | /tanukura | /狸\n    - tanukura-bento-suite (hub_and_tui) [always-on] · Orchestrate multi-tool workflows, switch cartridge loadouts, verify cartridge conformance/signatures, or install into AI harnesses. -> /t workflows | /t next | /t manifest | /t preset | /t bento\n    - tanukura-tui       (hub_and_tui) [always-on] · Build or customize interactive terminal dashboards, Bento widgets, themes, or telemetry panels. -> /t tui | /t dash | /t theme"
+}
