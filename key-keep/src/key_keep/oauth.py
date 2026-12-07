@@ -30,6 +30,7 @@ import webbrowser
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 from .store import KeyringVault
@@ -44,8 +45,26 @@ class OAuthError(RuntimeError):
 
 
 @dataclass(frozen=True)
+class OAuthScopeOption:
+    """One selectable OAuth 2.0 scope with human description and least-privilege access tier."""
+
+    scope: str
+    label: str
+    access: str = "read"  # "identity" | "read" | "write" | "admin"
+    description: str = ""
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "scope": self.scope,
+            "label": self.label,
+            "access": self.access,
+            "description": self.description,
+        }
+
+
+@dataclass(frozen=True)
 class OAuthProviderSpec:
-    """Endpoint specification for an OAuth 2.0 provider."""
+    """Endpoint specification & selectable scope catalog for an OAuth 2.0 provider."""
 
     id: str
     name: str
@@ -55,68 +74,479 @@ class OAuthProviderSpec:
     authorization_url: str = ""
     default_scopes: tuple[str, ...] = ()
     notes: str = ""
+    category: str = "dev-ai"  # "finance" | "business" | "dev-ai" | "gaming-social" | "mobile-identity"
+    available_scopes: tuple[OAuthScopeOption, ...] = ()
+    docs_url: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "id": self.id,
             "name": self.name,
+            "category": self.category,
             "default_flow": self.default_flow,
             "device_authorization_url": self.device_authorization_url,
             "authorization_url": self.authorization_url,
             "token_url": self.token_url,
             "default_scopes": list(self.default_scopes),
+            "available_scopes": [s.to_dict() for s in self.available_scopes],
+            "docs_url": self.docs_url,
             "notes": self.notes,
         }
 
 
+OAUTH_PROVIDER_CATEGORIES: tuple[dict[str, str], ...] = (
+    {"id": "finance", "label": "Finance & Banking", "description": "Payments, accounting, open banking & corporate cards"},
+    {"id": "business", "label": "Business & Ops", "description": "CRM, docs, team chat, design & project tracking"},
+    {"id": "dev-ai", "label": "Dev, Cloud & AI", "description": "Git repos, AI hubs, cloud infra & Android/Workspace"},
+    {"id": "gaming-social", "label": "Gaming & Social", "description": "Community servers, game accounts & streaming"},
+    {"id": "mobile-identity", "label": "Mobile & Identity", "description": "Apple ID / Sign in with Apple & mobile identity"},
+)
+
+NON_OAUTH_PLATFORMS: tuple[dict[str, str], ...] = (
+    {
+        "id": "steam",
+        "name": "Steam",
+        "category": "gaming-social",
+        "auth_kind": "OpenID 2.0 + Web API Key",
+        "guidance": "Steam does not offer OAuth 2.0. Store your Steam Web API Key in key-keep (`key-keep set STEAM_API_KEY`) and use OpenID 2.0 for player login.",
+    },
+    {
+        "id": "us-banks-plaid",
+        "name": "US Consumer/Business Banks (Chase, BofA, Wells, Amex, Capital One)",
+        "category": "finance",
+        "auth_kind": "Plaid Link / FDX Open Banking",
+        "guidance": "Major US banks do not expose direct developer OAuth endpoints. Connect them through Plaid Link (FDX OAuth) or Teller, or use Stripe/QuickBooks/Xero/Ramp OAuth directly.",
+    },
+    {
+        "id": "icloud-personal",
+        "name": "Personal iCloud Drive / Mail / Calendar",
+        "category": "mobile-identity",
+        "auth_kind": "App-Specific Password / App Store Connect JWT",
+        "guidance": "Apple Sign-In (`apple`) covers OIDC identity & your own CloudKit apps — not consumer iCloud Drive. For iCloud Mail/CalDAV store an App-Specific Password in key-keep; for iOS publishing store an App Store Connect ES256 key.",
+    },
+    {
+        "id": "shopify",
+        "name": "Shopify Store Admin",
+        "category": "finance",
+        "auth_kind": "Per-Store OAuth 2.0",
+        "guidance": "Shopify uses store-specific endpoints (`https://<shop>.myshopify.com/admin/oauth/authorize` & `/access_token`). Set custom URLs via `/t oauth login shopify --auth-url ... --token-url ...`.",
+    },
+)
+
+
 OAUTH_PROVIDERS: dict[str, OAuthProviderSpec] = {
+    "apple": OAuthProviderSpec(
+        id="apple",
+        name="Apple (Sign in with Apple / iOS)",
+        category="mobile-identity",
+        default_flow="pkce",
+        authorization_url="https://appleid.apple.com/auth/authorize",
+        token_url="https://appleid.apple.com/auth/token",
+        default_scopes=("name", "email"),
+        available_scopes=(
+            OAuthScopeOption("name", "Full Name", "identity", "User display name (returned on first sign-in)"),
+            OAuthScopeOption("email", "Email Address", "identity", "Verified or Hide My Email relay address"),
+        ),
+        docs_url="https://developer.apple.com/documentation/sign_in_with_apple",
+        notes="OIDC identity for iOS/macOS/Web & CloudKit apps. Personal iCloud Drive/Mail are not OAuth 2.0.",
+    ),
+    "atlassian": OAuthProviderSpec(
+        id="atlassian",
+        name="Atlassian (Jira / Confluence)",
+        category="business",
+        default_flow="pkce",
+        authorization_url="https://auth.atlassian.com/authorize",
+        token_url="https://auth.atlassian.com/oauth/token",
+        default_scopes=("read:jira-work", "read:jira-user", "offline_access"),
+        available_scopes=(
+            OAuthScopeOption("read:jira-user", "Read Jira Users", "identity", "Read user profile & account IDs"),
+            OAuthScopeOption("read:jira-work", "Read Jira Issues", "read", "Read projects, issues, comments & sprints"),
+            OAuthScopeOption("write:jira-work", "Write Jira Issues", "write", "Create and update issues & transitions"),
+            OAuthScopeOption("read:confluence-content.all", "Read Confluence", "read", "Read Confluence spaces and pages"),
+            OAuthScopeOption("write:confluence-content", "Write Confluence", "write", "Create and edit Confluence pages"),
+            OAuthScopeOption("offline_access", "Refresh Token", "read", "Maintain long-lived refresh token"),
+        ),
+        docs_url="https://developer.atlassian.com/cloud/jira/platform/oauth-2-3lo-apps/",
+        notes="OAuth 2.0 (3LO) for Jira & Confluence Cloud.",
+    ),
+    "battlenet": OAuthProviderSpec(
+        id="battlenet",
+        name="Battle.net (Blizzard)",
+        category="gaming-social",
+        default_flow="pkce",
+        authorization_url="https://oauth.battle.net/authorize",
+        token_url="https://oauth.battle.net/token",
+        default_scopes=("openid",),
+        available_scopes=(
+            OAuthScopeOption("openid", "BattleTag Identity", "identity", "Sign in and read BattleTag / account ID"),
+            OAuthScopeOption("wow.profile", "WoW Profile", "read", "Read World of Warcraft characters & mounts"),
+            OAuthScopeOption("sc2.profile", "StarCraft II Profile", "read", "Read SC2 ladder & career stats"),
+            OAuthScopeOption("d3.profile", "Diablo III Profile", "read", "Read D3 heroes & progression"),
+        ),
+        docs_url="https://develop.battle.net/documentation/guides/using-oauth",
+        notes="Blizzard Battle.net OAuth 2.0 Authorization Code flow.",
+    ),
+    "cloudflare": OAuthProviderSpec(
+        id="cloudflare",
+        name="Cloudflare",
+        category="dev-ai",
+        default_flow="pkce",
+        authorization_url="https://dash.cloudflare.com/oauth2/auth",
+        token_url="https://dash.cloudflare.com/oauth2/token",
+        default_scopes=("account:read", "zone:read"),
+        available_scopes=(
+            OAuthScopeOption("account:read", "Read Account", "read", "Read Cloudflare account metadata"),
+            OAuthScopeOption("zone:read", "Read Zones & DNS", "read", "Inspect domains and DNS records"),
+            OAuthScopeOption("workers_scripts:write", "Deploy Workers", "write", "Create & update Cloudflare Workers"),
+            OAuthScopeOption("pages:write", "Deploy Pages", "write", "Publish Cloudflare Pages builds"),
+            OAuthScopeOption("offline_access", "Refresh Token", "read", "Issue refresh token for unattended renewal"),
+        ),
+        docs_url="https://developers.cloudflare.com/fundamentals/api/",
+        notes="RFC 7636 Loopback PKCE for Cloudflare Workers / Pages / DNS.",
+    ),
+    "discord": OAuthProviderSpec(
+        id="discord",
+        name="Discord",
+        category="gaming-social",
+        default_flow="pkce",
+        authorization_url="https://discord.com/oauth2/authorize",
+        token_url="https://discord.com/api/oauth2/token",
+        default_scopes=("identify",),
+        available_scopes=(
+            OAuthScopeOption("identify", "User Identity", "identity", "Read username, avatar & user ID"),
+            OAuthScopeOption("email", "Email Address", "identity", "Read account email address"),
+            OAuthScopeOption("guilds", "Server List", "read", "List Discord servers the user belongs to"),
+            OAuthScopeOption("guilds.members.read", "Server Roles", "read", "Read user roles/nickname in servers"),
+            OAuthScopeOption("webhook.incoming", "Incoming Webhook", "write", "Create a channel webhook for notifications"),
+            OAuthScopeOption("bot", "Add Bot", "admin", "Authorize a bot into a selected server"),
+        ),
+        docs_url="https://discord.com/developers/docs/topics/oauth2",
+        notes="Discord OAuth 2.0 + PKCE for community ops, webhooks & server tooling.",
+    ),
+    "epic": OAuthProviderSpec(
+        id="epic",
+        name="Epic Games",
+        category="gaming-social",
+        default_flow="pkce",
+        authorization_url="https://www.epicgames.com/id/authorize",
+        token_url="https://api.epicgames.dev/epic/oauth/v2/token",
+        default_scopes=("basic_profile",),
+        available_scopes=(
+            OAuthScopeOption("basic_profile", "Basic Profile", "identity", "Display name & Epic Account ID"),
+            OAuthScopeOption("friends_list", "Friends List", "read", "Read Epic friends roster"),
+            OAuthScopeOption("presence", "Online Presence", "read", "Read online/in-game status"),
+            OAuthScopeOption("country", "Country Region", "read", "Read account country code"),
+        ),
+        docs_url="https://dev.epicgames.com/docs/web-api-ref/authentication",
+        notes="Epic Account Services (EAS) OAuth 2.0.",
+    ),
+    "figma": OAuthProviderSpec(
+        id="figma",
+        name="Figma",
+        category="business",
+        default_flow="pkce",
+        authorization_url="https://www.figma.com/oauth",
+        token_url="https://api.figma.com/v1/oauth/token",
+        default_scopes=("file_content:read", "file_comments:read"),
+        available_scopes=(
+            OAuthScopeOption("file_content:read", "Read Design Files", "read", "Read frames, components, SVGs & tokens"),
+            OAuthScopeOption("file_comments:read", "Read Comments", "read", "Read design review comments"),
+            OAuthScopeOption("file_comments:write", "Post Comments", "write", "Reply to and post design comments"),
+            OAuthScopeOption("projects:read", "Read Projects", "read", "List team projects & files"),
+        ),
+        docs_url="https://www.figma.com/developers/api#oauth2",
+        notes="Figma OAuth 2.0 for pulling design tokens, SVGs & review comments.",
+    ),
     "github": OAuthProviderSpec(
         id="github",
         name="GitHub",
+        category="dev-ai",
         default_flow="device",
         device_authorization_url="https://github.com/login/device/code",
         authorization_url="https://github.com/login/oauth/authorize",
         token_url="https://github.com/login/oauth/access_token",
         default_scopes=("read:user",),
+        available_scopes=(
+            OAuthScopeOption("read:user", "Read User Profile", "identity", "Read GitHub username & public profile"),
+            OAuthScopeOption("user:email", "Read Email", "identity", "Read private account email addresses"),
+            OAuthScopeOption("public_repo", "Public Repos", "write", "Read/write public repositories & PRs"),
+            OAuthScopeOption("repo", "Full Private Repos", "write", "Full access to private repositories, issues & PRs"),
+            OAuthScopeOption("read:org", "Read Orgs", "read", "Read organization & team membership"),
+            OAuthScopeOption("workflow", "GitHub Actions", "write", "Update GitHub Actions workflow files"),
+            OAuthScopeOption("gist", "Gists", "write", "Create and edit Gists"),
+        ),
+        docs_url="https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/authorizing-oauth-apps",
         notes="RFC 8628 Device Flow (requires a GitHub OAuth App or GitHub App client_id).",
     ),
-    "microsoft": OAuthProviderSpec(
-        id="microsoft",
-        name="Microsoft Entra / Graph",
-        default_flow="device",
-        device_authorization_url="https://login.microsoftonline.com/common/oauth2/v2.0/devicecode",
-        authorization_url="https://login.microsoftonline.com/common/oauth2/v2.0/authorize",
-        token_url="https://login.microsoftonline.com/common/oauth2/v2.0/token",
-        default_scopes=("openid", "profile", "offline_access"),
-        notes="RFC 8628 Device Flow for Microsoft 365 / Outlook / Graph APIs.",
+    "gitlab": OAuthProviderSpec(
+        id="gitlab",
+        name="GitLab",
+        category="dev-ai",
+        default_flow="pkce",
+        authorization_url="https://gitlab.com/oauth/authorize",
+        token_url="https://gitlab.com/oauth/token",
+        default_scopes=("read_user", "read_api"),
+        available_scopes=(
+            OAuthScopeOption("read_user", "Read User", "identity", "Read user profile & email"),
+            OAuthScopeOption("read_api", "Read API", "read", "Read-only access to projects, MRs & pipelines"),
+            OAuthScopeOption("read_repository", "Read Repos", "read", "Clone/fetch repositories"),
+            OAuthScopeOption("write_repository", "Write Repos", "write", "Push commits to repositories"),
+            OAuthScopeOption("api", "Full API", "admin", "Full read/write access to GitLab API"),
+        ),
+        docs_url="https://docs.gitlab.com/ee/api/oauth2.html",
+        notes="GitLab OAuth 2.0 + PKCE (override URLs for self-hosted GitLab).",
     ),
     "google": OAuthProviderSpec(
         id="google",
-        name="Google / GCP / Workspace",
+        name="Google (Android Play / GCP / Workspace)",
+        category="dev-ai",
         default_flow="pkce",
         device_authorization_url="https://oauth2.googleapis.com/device/code",
         authorization_url="https://accounts.google.com/o/oauth2/v2/auth",
         token_url="https://oauth2.googleapis.com/token",
         default_scopes=("openid", "email"),
-        notes="RFC 7636 Loopback PKCE (recommended for Google Desktop OAuth clients).",
+        available_scopes=(
+            OAuthScopeOption("openid", "OpenID Identity", "identity", "Authenticate Google account identity"),
+            OAuthScopeOption("email", "Email Address", "identity", "Read account email address"),
+            OAuthScopeOption("profile", "Basic Profile", "identity", "Read name and avatar"),
+            OAuthScopeOption("https://www.googleapis.com/auth/androidpublisher", "Android / Google Play", "write", "Manage Android releases, tracks & Play Console"),
+            OAuthScopeOption("https://www.googleapis.com/auth/gmail.readonly", "Gmail Read-Only", "read", "Read inbox messages & search threads"),
+            OAuthScopeOption("https://www.googleapis.com/auth/drive.readonly", "Google Drive Read-Only", "read", "Read files and Docs/Sheets metadata"),
+            OAuthScopeOption("https://www.googleapis.com/auth/calendar.readonly", "Calendar Read-Only", "read", "Read calendar events & schedules"),
+            OAuthScopeOption("https://www.googleapis.com/auth/cloud-platform", "GCP Full Cloud", "admin", "Full Google Cloud Platform API access"),
+        ),
+        docs_url="https://developers.google.com/identity/protocols/oauth2",
+        notes="Covers Android/Google Play Console, Workspace (Gmail/Drive/Calendar) & GCP via RFC 7636 PKCE.",
     ),
-    "cloudflare": OAuthProviderSpec(
-        id="cloudflare",
-        name="Cloudflare",
+    "hubspot": OAuthProviderSpec(
+        id="hubspot",
+        name="HubSpot CRM",
+        category="business",
         default_flow="pkce",
-        authorization_url="https://dash.cloudflare.com/oauth2/auth",
-        token_url="https://dash.cloudflare.com/oauth2/token",
-        default_scopes=(),
-        notes="RFC 7636 Loopback PKCE for Cloudflare Workers / Pages / DNS.",
+        authorization_url="https://app.hubspot.com/oauth/authorize",
+        token_url="https://api.hubapi.com/oauth/v1/token",
+        default_scopes=("crm.objects.contacts.read", "crm.objects.deals.read"),
+        available_scopes=(
+            OAuthScopeOption("crm.objects.contacts.read", "Read Contacts", "read", "Read CRM contacts & leads"),
+            OAuthScopeOption("crm.objects.contacts.write", "Write Contacts", "write", "Create & update CRM contacts"),
+            OAuthScopeOption("crm.objects.companies.read", "Read Companies", "read", "Read account/company records"),
+            OAuthScopeOption("crm.objects.deals.read", "Read Deals", "read", "Read sales pipeline & deal stages"),
+            OAuthScopeOption("crm.objects.deals.write", "Write Deals", "write", "Update sales pipeline & deal stages"),
+        ),
+        docs_url="https://developers.hubspot.com/docs/api/oauth-quickstart-guide",
+        notes="HubSpot CRM OAuth 2.0 for agentic lead/deal pipeline workflows.",
+    ),
+    "huggingface": OAuthProviderSpec(
+        id="huggingface",
+        name="Hugging Face Hub",
+        category="dev-ai",
+        default_flow="pkce",
+        authorization_url="https://huggingface.co/oauth/authorize",
+        token_url="https://huggingface.co/oauth/token",
+        default_scopes=("openid", "profile", "read-repos"),
+        available_scopes=(
+            OAuthScopeOption("openid", "OpenID Identity", "identity", "Verify Hugging Face user identity"),
+            OAuthScopeOption("profile", "Profile Info", "identity", "Read HF username & avatar"),
+            OAuthScopeOption("email", "Email Address", "identity", "Read account email address"),
+            OAuthScopeOption("read-repos", "Read Gated Models", "read", "Download private & gated ComfyUI/GGUF/Safetensors repos"),
+            OAuthScopeOption("write-repos", "Push Models/Datasets", "write", "Upload checkpoints, LoRAs & datasets"),
+            OAuthScopeOption("manage-repos", "Manage Repos", "admin", "Create/delete repos & change visibility"),
+            OAuthScopeOption("inference-api", "Inference API", "write", "Invoke serverless HF Inference endpoints"),
+        ),
+        docs_url="https://huggingface.co/docs/hub/oauth",
+        notes="OAuth 2.0 + PKCE for gated model downloads (ComfyUI/LoRA/GGUF) & HF Hub.",
     ),
     "linear": OAuthProviderSpec(
         id="linear",
         name="Linear",
+        category="dev-ai",
         default_flow="pkce",
         authorization_url="https://linear.app/oauth/authorize",
         token_url="https://api.linear.app/oauth/token",
         default_scopes=("read",),
+        available_scopes=(
+            OAuthScopeOption("read", "Read Workspace", "read", "Read issues, projects, cycles & roadmaps"),
+            OAuthScopeOption("write", "Write Workspace", "write", "Update issues, labels & states"),
+            OAuthScopeOption("issues:create", "Create Issues", "write", "Create new issues without full write"),
+            OAuthScopeOption("comments:create", "Create Comments", "write", "Post progress comments on issues"),
+        ),
+        docs_url="https://developers.linear.app/docs/oauth/authentication",
         notes="RFC 7636 Loopback PKCE for Linear issue tracking.",
+    ),
+    "microsoft": OAuthProviderSpec(
+        id="microsoft",
+        name="Microsoft Entra / 365 / Graph",
+        category="dev-ai",
+        default_flow="device",
+        device_authorization_url="https://login.microsoftonline.com/common/oauth2/v2.0/devicecode",
+        authorization_url="https://login.microsoftonline.com/common/oauth2/v2.0/authorize",
+        token_url="https://login.microsoftonline.com/common/oauth2/v2.0/token",
+        default_scopes=("openid", "profile", "offline_access", "User.Read"),
+        available_scopes=(
+            OAuthScopeOption("openid", "OpenID Identity", "identity", "Sign in via Microsoft Entra ID"),
+            OAuthScopeOption("profile", "Basic Profile", "identity", "Read display name & tenant info"),
+            OAuthScopeOption("offline_access", "Refresh Token", "read", "Keep connection refreshed automatically"),
+            OAuthScopeOption("User.Read", "Read Profile", "identity", "Read signed-in user via Graph"),
+            OAuthScopeOption("Mail.Read", "Read Outlook Mail", "read", "Read inbox messages via Graph API"),
+            OAuthScopeOption("Calendars.Read", "Read Calendars", "read", "Read Outlook meetings & availability"),
+            OAuthScopeOption("Files.Read", "Read OneDrive Files", "read", "Read-only access to OneDrive files"),
+        ),
+        docs_url="https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-device-code",
+        notes="RFC 8628 Device Flow for Microsoft 365 / Outlook / Graph APIs.",
+    ),
+    "notion": OAuthProviderSpec(
+        id="notion",
+        name="Notion",
+        category="business",
+        default_flow="pkce",
+        authorization_url="https://api.notion.com/v1/oauth/authorize",
+        token_url="https://api.notion.com/v1/oauth/token",
+        default_scopes=(),
+        available_scopes=(),
+        docs_url="https://developers.notion.com/docs/authorization",
+        notes="Notion OAuth 2.0 (page & database capabilities are chosen visually in Notion's consent screen).",
+    ),
+    "paypal": OAuthProviderSpec(
+        id="paypal",
+        name="PayPal",
+        category="finance",
+        default_flow="pkce",
+        authorization_url="https://www.paypal.com/signin/authorize",
+        token_url="https://api-m.paypal.com/v1/oauth2/token",
+        default_scopes=("openid", "email"),
+        available_scopes=(
+            OAuthScopeOption("openid", "PayPal Identity", "identity", "Authenticate merchant/account ID"),
+            OAuthScopeOption("profile", "Account Profile", "identity", "Read account holder name"),
+            OAuthScopeOption("email", "Email Address", "identity", "Read verified account email"),
+            OAuthScopeOption("https://uri.paypal.com/services/invoicing", "Invoicing", "write", "Create, send & check PayPal invoices"),
+        ),
+        docs_url="https://developer.paypal.com/api/rest/authentication/",
+        notes="PayPal OAuth 2.0 for merchant identity & invoicing.",
+    ),
+    "quickbooks": OAuthProviderSpec(
+        id="quickbooks",
+        name="QuickBooks Online (Intuit)",
+        category="finance",
+        default_flow="pkce",
+        authorization_url="https://appcenter.intuit.com/connect/oauth2",
+        token_url="https://oauth.platform.intuit.com/oauth2/v1/tokens/bearer",
+        default_scopes=("com.intuit.quickbooks.accounting", "openid", "email"),
+        available_scopes=(
+            OAuthScopeOption("openid", "OpenID Identity", "identity", "Authenticate Intuit user identity"),
+            OAuthScopeOption("email", "Email Address", "identity", "Read Intuit account email"),
+            OAuthScopeOption("com.intuit.quickbooks.accounting", "Accounting Ledger", "write", "Read/write invoices, bills, P&L & accounts"),
+            OAuthScopeOption("com.intuit.quickbooks.payment", "Payments", "write", "Process & inspect QuickBooks Payments"),
+        ),
+        docs_url="https://developer.intuit.com/app/developer/qbo/docs/develop/authentication-and-authorization/oauth-2.0",
+        notes="Intuit QuickBooks Online OAuth 2.0 for business bookkeeping, invoices & P&L.",
+    ),
+    "ramp": OAuthProviderSpec(
+        id="ramp",
+        name="Ramp (Business Banking & Cards)",
+        category="finance",
+        default_flow="pkce",
+        authorization_url="https://app.ramp.com/v1/authorize",
+        token_url="https://api.ramp.com/developer/v1/token",
+        default_scopes=("transactions:read", "cards:read", "bills:read"),
+        available_scopes=(
+            OAuthScopeOption("transactions:read", "Read Transactions", "read", "Read corporate card spend & receipts"),
+            OAuthScopeOption("cards:read", "Read Cards", "read", "Inspect active virtual/physical cards & limits"),
+            OAuthScopeOption("bills:read", "Read Bills / AP", "read", "Read vendor bills & AP schedule"),
+            OAuthScopeOption("reimbursements:read", "Read Reimbursements", "read", "Read employee expense reimbursements"),
+            OAuthScopeOption("accounting:read", "Read Accounting Sync", "read", "Read GL coding & accounting exports"),
+            OAuthScopeOption("bills:write", "Draft/Pay Bills", "write", "Create or update vendor AP bills"),
+        ),
+        docs_url="https://docs.ramp.com/developer-api/v1/authorization",
+        notes="Direct business finance OAuth 2.0 (defaults to read-only least-privilege scopes).",
+    ),
+    "slack": OAuthProviderSpec(
+        id="slack",
+        name="Slack",
+        category="business",
+        default_flow="pkce",
+        authorization_url="https://slack.com/oauth/v2/authorize",
+        token_url="https://slack.com/api/oauth.v2.access",
+        default_scopes=("channels:read", "users:read"),
+        available_scopes=(
+            OAuthScopeOption("channels:read", "Read Public Channels", "read", "List public channels & topics"),
+            OAuthScopeOption("channels:history", "Read Channel Messages", "read", "Read message history in joined channels"),
+            OAuthScopeOption("users:read", "Read Users", "identity", "List workspace members & profiles"),
+            OAuthScopeOption("chat:write", "Post Messages", "write", "Send messages & status updates to channels"),
+            OAuthScopeOption("files:read", "Read Files", "read", "Read uploaded workspace files"),
+        ),
+        docs_url="https://api.slack.com/authentication/oauth-v2",
+        notes="Slack OAuth 2.0 v2 for business alerts, channel summaries & agent notifications.",
+    ),
+    "stripe": OAuthProviderSpec(
+        id="stripe",
+        name="Stripe Connect",
+        category="finance",
+        default_flow="pkce",
+        authorization_url="https://connect.stripe.com/oauth/authorize",
+        token_url="https://connect.stripe.com/oauth/token",
+        default_scopes=("read_only",),
+        available_scopes=(
+            OAuthScopeOption("read_only", "Read-Only (Recommended)", "read", "Read charges, payouts, subscriptions, customers & invoices"),
+            OAuthScopeOption("read_write", "Read & Write (Elevated)", "write", "Create invoices, refunds, customers & modify billing"),
+        ),
+        docs_url="https://docs.stripe.com/connect/oauth-reference",
+        notes="Stripe Connect OAuth 2.0 — defaults to `read_only` for safe agentic revenue/payout auditing.",
+    ),
+    "truelayer": OAuthProviderSpec(
+        id="truelayer",
+        name="TrueLayer (UK/EU Open Banking)",
+        category="finance",
+        default_flow="pkce",
+        authorization_url="https://auth.truelayer.com/",
+        token_url="https://auth.truelayer.com/connect/token",
+        default_scopes=("info", "accounts", "balance", "transactions", "offline_access"),
+        available_scopes=(
+            OAuthScopeOption("info", "Account Holder Info", "identity", "Read bank account holder identity"),
+            OAuthScopeOption("accounts", "Bank Accounts", "read", "List connected checking/savings accounts"),
+            OAuthScopeOption("balance", "Balances", "read", "Read real-time available & current balances"),
+            OAuthScopeOption("transactions", "Transactions", "read", "Read bank statement transactions"),
+            OAuthScopeOption("cards", "Credit Cards", "read", "Read card balances & transactions"),
+            OAuthScopeOption("offline_access", "Refresh Token", "read", "Keep read-only banking feed refreshed"),
+        ),
+        docs_url="https://docs.truelayer.com/docs/data-api-basics",
+        notes="PSD2 Open Banking OAuth 2.0 for UK & EU banks (read-only data scopes).",
+    ),
+    "twitch": OAuthProviderSpec(
+        id="twitch",
+        name="Twitch",
+        category="gaming-social",
+        default_flow="device",
+        device_authorization_url="https://id.twitch.tv/oauth2/device",
+        authorization_url="https://id.twitch.tv/oauth2/authorize",
+        token_url="https://id.twitch.tv/oauth2/token",
+        default_scopes=("user:read:email",),
+        available_scopes=(
+            OAuthScopeOption("user:read:email", "User Email", "identity", "Read streamer/viewer account email"),
+            OAuthScopeOption("channel:read:subscriptions", "Read Subscribers", "read", "Read channel subscriber list"),
+            OAuthScopeOption("chat:read", "Read Chat", "read", "Read live Twitch channel chat"),
+            OAuthScopeOption("chat:edit", "Send Chat", "write", "Send messages to Twitch chat"),
+        ),
+        docs_url="https://dev.twitch.tv/docs/authentication/getting-tokens-oauth/",
+        notes="Twitch RFC 8628 Device Flow & PKCE for creator/streaming workflows.",
+    ),
+    "xero": OAuthProviderSpec(
+        id="xero",
+        name="Xero Accounting",
+        category="finance",
+        default_flow="pkce",
+        authorization_url="https://login.xero.com/identity/connect/authorize",
+        token_url="https://identity.xero.com/connect/token",
+        default_scopes=("openid", "offline_access", "accounting.transactions.read", "accounting.reports.read"),
+        available_scopes=(
+            OAuthScopeOption("openid", "OpenID Identity", "identity", "Authenticate Xero user identity"),
+            OAuthScopeOption("offline_access", "Refresh Token", "read", "Maintain automatic token renewal"),
+            OAuthScopeOption("accounting.transactions.read", "Read Transactions", "read", "Read invoices, bills & bank transactions"),
+            OAuthScopeOption("accounting.reports.read", "Read Financial Reports", "read", "Read P&L, balance sheet & cashflow reports"),
+            OAuthScopeOption("accounting.contacts.read", "Read Contacts", "read", "Read customers & suppliers"),
+            OAuthScopeOption("accounting.transactions", "Write Transactions", "write", "Create/edit invoices, bills & bank entries"),
+        ),
+        docs_url="https://developer.xero.com/documentation/guides/oauth2/pkce-flow/",
+        notes="Xero OAuth 2.0 + PKCE for accounting, cashflow reports & invoices (read-only defaults).",
     ),
 }
 
@@ -209,11 +639,14 @@ def resolve_oauth_provider(
         return OAuthProviderSpec(
             id=base.id,
             name=base.name,
+            category=base.category,
             default_flow=base.default_flow,
             device_authorization_url=device_url or base.device_authorization_url,
             authorization_url=auth_url or base.authorization_url,
             token_url=token_url or base.token_url,
             default_scopes=base.default_scopes,
+            available_scopes=base.available_scopes,
+            docs_url=base.docs_url,
             notes=base.notes,
         )
     if not token_url:
@@ -790,24 +1223,159 @@ def delete_oauth_token(provider: str, *, store: KeyringVault) -> bool:
     return store.delete(key_name)
 
 
+# ---------------------------------------------------------------------------
+# Non-secret per-provider OAuth profile preferences (scopes, public client_id, flow)
+# ---------------------------------------------------------------------------
+
+def default_oauth_profiles_path() -> Path:
+    """Resolve the non-secret JSON file holding saved per-provider scopes & public client_id."""
+    bento_home = os.environ.get("BENTO_HOME", "").strip()
+    if bento_home:
+        return Path(bento_home).expanduser() / "oauth_profiles.json"
+    return Path.home() / ".tanukura" / "oauth_profiles.json"
+
+
+def load_oauth_profiles(config_path: Path | None = None) -> dict[str, dict[str, Any]]:
+    """Load all saved non-secret OAuth provider preferences (never stores tokens or secrets)."""
+    path = config_path or default_oauth_profiles_path()
+    if not path.is_file():
+        return {}
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(raw, dict):
+        return {}
+    profiles = raw.get("providers") if isinstance(raw.get("providers"), dict) else raw
+    out: dict[str, dict[str, Any]] = {}
+    for k, v in profiles.items():
+        if isinstance(k, str) and isinstance(v, dict):
+            out[k.strip().lower()] = dict(v)
+    return out
+
+
+def get_oauth_profile(provider: str, *, config_path: Path | None = None) -> dict[str, Any]:
+    """Return effective non-secret config (`scopes`, `client_id`, `flow`, custom URLs) for `provider`."""
+    pid = (provider or "").strip().lower()
+    make_oauth_key_name(pid)  # validate safe provider ID
+    saved = load_oauth_profiles(config_path).get(pid, {})
+    preset = OAUTH_PROVIDERS.get(pid)
+    default_scopes = list(preset.default_scopes) if preset is not None else []
+    raw_scopes = saved.get("scopes")
+    if isinstance(raw_scopes, list):
+        scopes = [str(s).strip() for s in raw_scopes if str(s).strip()]
+    else:
+        scopes = default_scopes
+    flow = str(saved.get("flow") or (preset.default_flow if preset is not None else "pkce")).strip().lower()
+    if flow not in ("auto", "device", "pkce"):
+        flow = preset.default_flow if preset is not None else "pkce"
+    return {
+        "provider": pid,
+        "client_id": str(saved.get("client_id") or "").strip(),
+        "scopes": scopes,
+        "flow": flow,
+        "authorization_url": str(saved.get("authorization_url") or (preset.authorization_url if preset else "")).strip(),
+        "token_url": str(saved.get("token_url") or (preset.token_url if preset else "")).strip(),
+        "device_authorization_url": str(
+            saved.get("device_authorization_url") or (preset.device_authorization_url if preset else "")
+        ).strip(),
+        "customized": bool(saved),
+    }
+
+
+def save_oauth_profile(
+    provider: str,
+    *,
+    scopes: Sequence[str] | None = None,
+    client_id: str | None = None,
+    flow: str | None = None,
+    authorization_url: str | None = None,
+    token_url: str | None = None,
+    device_authorization_url: str | None = None,
+    config_path: Path | None = None,
+) -> dict[str, Any]:
+    """Persist non-secret OAuth preferences (`scopes`, public `client_id`, `flow`) atomically."""
+    pid = (provider or "").strip().lower()
+    make_oauth_key_name(pid)  # validate safe provider ID
+    path = config_path or default_oauth_profiles_path()
+    profiles = load_oauth_profiles(path)
+    cur = dict(profiles.get(pid, {}))
+    if scopes is not None:
+        cleaned_scopes: list[str] = []
+        for s in scopes:
+            tok = str(s or "").strip()
+            if tok and tok not in cleaned_scopes:
+                cleaned_scopes.append(tok)
+        cur["scopes"] = cleaned_scopes
+    if client_id is not None:
+        cur["client_id"] = str(client_id).strip()
+    if flow is not None:
+        fl = str(flow).strip().lower()
+        if fl not in ("auto", "device", "pkce"):
+            raise OAuthError(f"Invalid OAuth flow {flow!r}; expected 'auto', 'device', or 'pkce'.")
+        cur["flow"] = fl
+    for field_name, val in (
+        ("authorization_url", authorization_url),
+        ("token_url", token_url),
+        ("device_authorization_url", device_authorization_url),
+    ):
+        if val is not None:
+            cleaned_url = str(val).strip()
+            if cleaned_url:
+                _validate_oauth_endpoint(cleaned_url, field_name)
+                cur[field_name] = cleaned_url
+            else:
+                cur.pop(field_name, None)
+    cur["updated_at"] = datetime.now(UTC).isoformat()
+    profiles[pid] = cur
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps({"version": 1, "providers": profiles}, indent=2, sort_keys=True), encoding="utf-8")
+    os.replace(tmp, path)
+    return get_oauth_profile(pid, config_path=path)
+
+
+def reset_oauth_profile(provider: str, *, config_path: Path | None = None) -> dict[str, Any]:
+    """Remove saved overrides for `provider`, reverting to built-in least-privilege defaults."""
+    pid = (provider or "").strip().lower()
+    make_oauth_key_name(pid)
+    path = config_path or default_oauth_profiles_path()
+    profiles = load_oauth_profiles(path)
+    if pid in profiles:
+        profiles.pop(pid, None)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps({"version": 1, "providers": profiles}, indent=2, sort_keys=True), encoding="utf-8")
+        os.replace(tmp, path)
+    return get_oauth_profile(pid, config_path=path)
+
+
 __all__ = [
+    "NON_OAUTH_PLATFORMS",
     "OAUTH_KEY_PREFIX",
     "OAUTH_PROVIDERS",
+    "OAUTH_PROVIDER_CATEGORIES",
     "DeviceAuthorization",
     "OAuthError",
     "OAuthProviderSpec",
+    "OAuthScopeOption",
     "OAuthTokenStatus",
     "copy_code_to_clipboard",
+    "default_oauth_profiles_path",
     "delete_oauth_token",
     "generate_pkce_pair",
+    "get_oauth_profile",
     "get_valid_oauth_token",
     "list_oauth_connections",
+    "load_oauth_profiles",
     "login_device_flow",
     "login_pkce_flow",
     "make_oauth_key_name",
     "oauth_status",
     "poll_device_token",
     "refresh_oauth_token",
+    "reset_oauth_profile",
     "resolve_oauth_provider",
+    "save_oauth_profile",
     "start_device_flow",
 ]
