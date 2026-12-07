@@ -100,6 +100,7 @@ OAUTH_PROVIDER_CATEGORIES: tuple[dict[str, str], ...] = (
     {"id": "dev-ai", "label": "Dev, Cloud & AI", "description": "Git repos, AI hubs, cloud infra & Android/Workspace"},
     {"id": "gaming-social", "label": "Gaming & Social", "description": "Community servers, game accounts & streaming"},
     {"id": "mobile-identity", "label": "Mobile & Identity", "description": "Apple ID / Sign in with Apple & mobile identity"},
+    {"id": "custom", "label": "Discovered & Custom", "description": "Providers auto-discovered via .well-known / RFC 8414 / RFC 9728"},
 )
 
 NON_OAUTH_PLATFORMS: tuple[dict[str, str], ...] = (
@@ -631,8 +632,9 @@ def resolve_oauth_provider(
     device_url: str = "",
     auth_url: str = "",
     token_url: str = "",
+    config_path: Path | None = None,
 ) -> OAuthProviderSpec:
-    """Resolve a built-in provider preset or construct a custom provider spec."""
+    """Resolve a built-in provider preset, saved discovered provider, or custom provider spec."""
     pid = (provider or "").strip().lower()
     base = OAUTH_PROVIDERS.get(pid)
     if base is not None:
@@ -649,20 +651,30 @@ def resolve_oauth_provider(
             docs_url=base.docs_url,
             notes=base.notes,
         )
-    if not token_url:
+    saved = load_oauth_profiles(config_path).get(pid, {})
+    eff_token = token_url or str(saved.get("token_url") or "").strip()
+    eff_auth = auth_url or str(saved.get("authorization_url") or "").strip()
+    eff_dev = device_url or str(saved.get("device_authorization_url") or "").strip()
+    if not eff_token:
         known = ", ".join(sorted(OAUTH_PROVIDERS))
         raise OAuthError(
             f"Unknown OAuth provider {provider!r}. Known presets: {known}. "
-            "For custom providers, pass --token-url and --device-url or --auth-url."
+            "Discover any domain with `/t oauth discover <domain> --save`, or pass --token-url and --device-url/--auth-url."
         )
-    default_flow = "device" if device_url else "pkce"
+    default_flow = str(saved.get("flow") or ("device" if eff_dev and not eff_auth else "pkce")).strip().lower()
+    if default_flow not in ("device", "pkce"):
+        default_flow = "device" if eff_dev and not eff_auth else "pkce"
+    saved_scopes = tuple(str(s).strip() for s in (saved.get("scopes") or []) if str(s).strip())
     return OAuthProviderSpec(
         id=pid,
-        name=provider,
+        name=str(saved.get("name") or provider).strip(),
+        category=str(saved.get("category") or "custom").strip(),
         default_flow=default_flow,
-        device_authorization_url=device_url,
-        authorization_url=auth_url,
-        token_url=token_url,
+        device_authorization_url=eff_dev,
+        authorization_url=eff_auth,
+        token_url=eff_token,
+        default_scopes=saved_scopes,
+        notes=str(saved.get("notes") or "Discovered custom OAuth 2.0 provider.").strip(),
     )
 
 
@@ -1292,9 +1304,16 @@ def save_oauth_profile(
     authorization_url: str | None = None,
     token_url: str | None = None,
     device_authorization_url: str | None = None,
+    name: str | None = None,
+    category: str | None = None,
+    notes: str | None = None,
+    issuer: str | None = None,
+    discovered_from: str | None = None,
+    available_scopes: Sequence[dict[str, Any]] | None = None,
+    allow_localhost: bool = False,
     config_path: Path | None = None,
 ) -> dict[str, Any]:
-    """Persist non-secret OAuth preferences (`scopes`, public `client_id`, `flow`) atomically."""
+    """Persist non-secret OAuth preferences (`scopes`, public `client_id`, `flow`, custom endpoints) atomically."""
     pid = (provider or "").strip().lower()
     make_oauth_key_name(pid)  # validate safe provider ID
     path = config_path or default_oauth_profiles_path()
@@ -1322,10 +1341,22 @@ def save_oauth_profile(
         if val is not None:
             cleaned_url = str(val).strip()
             if cleaned_url:
-                _validate_oauth_endpoint(cleaned_url, field_name)
+                _validate_oauth_endpoint(cleaned_url, field_name, allow_localhost=allow_localhost)
                 cur[field_name] = cleaned_url
             else:
                 cur.pop(field_name, None)
+    if name is not None and str(name).strip():
+        cur["name"] = str(name).strip()
+    if category is not None and str(category).strip():
+        cur["category"] = str(category).strip()
+    if notes is not None:
+        cur["notes"] = str(notes).strip()
+    if issuer is not None and str(issuer).strip():
+        cur["issuer"] = str(issuer).strip()
+    if discovered_from is not None and str(discovered_from).strip():
+        cur["discovered_from"] = str(discovered_from).strip()
+    if available_scopes is not None:
+        cur["available_scopes"] = [dict(item) for item in available_scopes if isinstance(item, dict) and item.get("scope")]
     cur["updated_at"] = datetime.now(UTC).isoformat()
     profiles[pid] = cur
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -1333,6 +1364,228 @@ def save_oauth_profile(
     tmp.write_text(json.dumps({"version": 1, "providers": profiles}, indent=2, sort_keys=True), encoding="utf-8")
     os.replace(tmp, path)
     return get_oauth_profile(pid, config_path=path)
+
+
+def _classify_discovered_scope(scope: str) -> OAuthScopeOption:
+    """Heuristically classify a discovered OAuth scope into `identity | read | write | admin`."""
+    low = scope.strip().lower()
+    if low in ("openid", "profile", "email", "address", "phone", "name", "identify", "basic_profile", "user:read:email"):
+        access = "identity"
+    elif any(tok in low for tok in ("admin", "manage", "delete", "root", "full", "all", "bot", "cloud-platform")):
+        access = "admin"
+    elif any(tok in low for tok in ("write", "edit", "create", "update", "post", "send", "pay", "publish", "push", "repo")):
+        access = "write"
+    else:
+        access = "read"
+    pretty = scope.rsplit("/", 1)[-1].replace("_", " ").replace("-", " ").replace(":", " · ").strip()
+    return OAuthScopeOption(
+        scope=scope.strip(),
+        label=pretty[:36] or scope.strip(),
+        access=access,
+        description=f"Discovered scope ({access})",
+    )
+
+
+def _slugify_provider_id(raw: str) -> str:
+    """Derive a clean safe provider ID (`[a-z0-9_-]`, 1..48 chars) from a host/issuer."""
+    text = (raw or "").strip().lower()
+    parsed = urllib.parse.urlparse(text if "://" in text else f"https://{text}")
+    host = (parsed.hostname or text).lower()
+    for prefix in ("accounts.", "auth.", "login.", "id.", "oauth.", "oauth2.", "api.", "www."):
+        if host.startswith(prefix) and len(host) > len(prefix) + 2:
+            host = host[len(prefix) :]
+            break
+    base = host.split(".")[0] if "." in host else host
+    slug = re.sub(r"[^a-z0-9_-]+", "-", base).strip("-_")
+    if not slug or not slug[0].isalnum():
+        slug = f"oauth-{slug or 'custom'}"
+    return slug[:48]
+
+
+def _fetch_well_known_json(url: str, *, timeout_s: float = 10.0, allow_localhost: bool = False) -> dict[str, Any] | None:
+    """Fetch and parse one `.well-known` JSON metadata document with strict SSRF validation."""
+    _validate_oauth_endpoint(url, "OAuth discovery URL", allow_localhost=allow_localhost)
+    req = urllib.request.Request(
+        url,
+        headers={
+            "Accept": "application/json",
+            "User-Agent": "tanukura-key-keep-oauth-discover/0.1",
+        },
+        method="GET",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout_s) as resp:
+            if getattr(resp, "status", 200) >= 400:
+                return None
+            raw = resp.read(512 * 1024).decode("utf-8", errors="replace")
+        obj = json.loads(raw)
+        return obj if isinstance(obj, dict) else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def discover_oauth_provider(
+    domain_or_url: str,
+    *,
+    provider_id: str = "",
+    save: bool = False,
+    allow_localhost: bool = False,
+    timeout_s: float = 10.0,
+    config_path: Path | None = None,
+) -> dict[str, Any]:
+    """Auto-discover OAuth 2.0 / OIDC endpoints & scopes via RFC 8414, OIDC Discovery 1.0, and RFC 9728.
+
+    Probes:
+      1. `<base>/.well-known/openid-configuration`
+      2. `<base>/.well-known/oauth-authorization-server` (RFC 8414)
+      3. `<base>/.well-known/oauth-protected-resource` (RFC 9728 -> follows `authorization_servers[0]`)
+    """
+    raw = (domain_or_url or "").strip()
+    if not raw:
+        raise OAuthError("Missing domain or URL to discover (e.g. 'accounts.google.com' or 'huggingface.co').")
+    if "://" not in raw:
+        raw = f"https://{raw}"
+    _validate_oauth_endpoint(raw, "target domain/URL", allow_localhost=allow_localhost)
+    parsed = urllib.parse.urlparse(raw)
+    origin = f"{parsed.scheme}://{parsed.netloc}"
+    path_prefix = parsed.path.rstrip("/")
+
+    candidates: list[str] = []
+    if path_prefix.endswith(
+        ("/.well-known/openid-configuration", "/.well-known/oauth-authorization-server", "/.well-known/oauth-protected-resource")
+    ):
+        candidates.append(raw)
+    else:
+        if path_prefix:
+            candidates.append(f"{origin}{path_prefix}/.well-known/openid-configuration")
+            candidates.append(f"{origin}/.well-known/oauth-authorization-server{path_prefix}")
+            candidates.append(f"{origin}{path_prefix}/.well-known/oauth-authorization-server")
+        candidates.append(f"{origin}/.well-known/openid-configuration")
+        candidates.append(f"{origin}/.well-known/oauth-authorization-server")
+        candidates.append(f"{origin}/.well-known/oauth-protected-resource")
+
+    probed: list[str] = []
+    meta: dict[str, Any] | None = None
+    matched_url = ""
+    protected_resource_meta: dict[str, Any] | None = None
+
+    for cand in candidates:
+        if cand in probed:
+            continue
+        probed.append(cand)
+        doc = _fetch_well_known_json(cand, timeout_s=timeout_s, allow_localhost=allow_localhost)
+        if not doc:
+            continue
+        # RFC 9728 Protected Resource Metadata -> resolve its authorization_servers[0]!
+        if "authorization_servers" in doc and "token_endpoint" not in doc:
+            protected_resource_meta = doc
+            auth_servers = doc.get("authorization_servers")
+            if isinstance(auth_servers, list) and auth_servers:
+                as_base = str(auth_servers[0]).rstrip("/")
+                for suffix in ("/.well-known/openid-configuration", "/.well-known/oauth-authorization-server"):
+                    sub_url = f"{as_base}{suffix}"
+                    probed.append(sub_url)
+                    sub_doc = _fetch_well_known_json(sub_url, timeout_s=timeout_s, allow_localhost=allow_localhost)
+                    if sub_doc and (sub_doc.get("token_endpoint") or sub_doc.get("authorization_endpoint")):
+                        meta = sub_doc
+                        matched_url = sub_url
+                        break
+            if meta is not None:
+                break
+            continue
+        if doc.get("token_endpoint") or doc.get("authorization_endpoint") or doc.get("device_authorization_endpoint"):
+            meta = doc
+            matched_url = cand
+            break
+
+    if meta is None:
+        raise OAuthError(
+            f"No OAuth 2.0 / OIDC metadata found at {raw!r} (probed {len(probed)} .well-known URLs). "
+            "Some providers (like Discord/Stripe/GitHub) do not publish RFC 8414 metadata; check built-in presets or configure custom endpoints."
+        )
+
+    issuer = str(meta.get("issuer") or origin).strip()
+    auth_ep = str(meta.get("authorization_endpoint") or "").strip()
+    token_ep = str(meta.get("token_endpoint") or "").strip()
+    device_ep = str(meta.get("device_authorization_endpoint") or "").strip()
+    revocation_ep = str(meta.get("revocation_endpoint") or "").strip()
+    jwks_uri = str(meta.get("jwks_uri") or "").strip()
+
+    # Validate discovered endpoints before accepting them (prevent SSRF via malicious metadata!)
+    for lbl, ep in (("authorization_endpoint", auth_ep), ("token_endpoint", token_ep), ("device_authorization_endpoint", device_ep)):
+        if ep:
+            _validate_oauth_endpoint(ep, lbl, allow_localhost=allow_localhost)
+
+    grants = [str(g) for g in (meta.get("grant_types_supported") or []) if str(g).strip()]
+    pkce_methods = [str(m) for m in (meta.get("code_challenge_methods_supported") or []) if str(m).strip()]
+    raw_scopes = meta.get("scopes_supported") or (
+        protected_resource_meta.get("scopes_supported") if isinstance(protected_resource_meta, dict) else []
+    ) or []
+    scopes_supported = [str(s).strip() for s in raw_scopes if str(s).strip()]
+    classified_scopes = [_classify_discovered_scope(s) for s in scopes_supported[:32]]
+
+    # Default to least-privilege identity/read scopes (never auto-select write/admin scopes!)
+    least_priv_defaults = [s.scope for s in classified_scopes if s.access == "identity"][:3]
+    if not least_priv_defaults:
+        least_priv_defaults = [s.scope for s in classified_scopes if s.access == "read"][:3]
+
+    supports_pkce = "S256" in pkce_methods or bool(auth_ep)
+    supports_device = bool(device_ep) or "urn:ietf:params:oauth:grant-type:device_code" in grants
+    recommended_flow = "device" if (supports_device and not auth_ep) else "pkce"
+
+    pid = _slugify_provider_id(provider_id or issuer or raw)
+    make_oauth_key_name(pid)
+    display_host = urllib.parse.urlparse(issuer).hostname or pid
+    display_name = f"{pid.replace('-', ' ').title()} ({display_host})"
+
+    saved_profile: dict[str, Any] | None = None
+    if save:
+        saved_profile = save_oauth_profile(
+            pid,
+            scopes=least_priv_defaults,
+            flow=recommended_flow,
+            authorization_url=auth_ep,
+            token_url=token_ep,
+            device_authorization_url=device_ep,
+            name=display_name,
+            category="custom" if pid not in OAUTH_PROVIDERS else OAUTH_PROVIDERS[pid].category,
+            notes=f"Auto-discovered via {matched_url}",
+            issuer=issuer,
+            discovered_from=matched_url,
+            available_scopes=[s.to_dict() for s in classified_scopes],
+            allow_localhost=allow_localhost,
+            config_path=config_path,
+        )
+
+    return {
+        "ok": True,
+        "provider_id": pid,
+        "name": display_name,
+        "builtin_match": pid in OAUTH_PROVIDERS,
+        "discovered_from": matched_url,
+        "probed_urls": probed,
+        "issuer": issuer,
+        "authorization_url": auth_ep,
+        "token_url": token_ep,
+        "device_authorization_url": device_ep,
+        "revocation_url": revocation_ep,
+        "jwks_uri": jwks_uri,
+        "recommended_flow": recommended_flow,
+        "supports_pkce_s256": "S256" in pkce_methods,
+        "supports_pkce": supports_pkce,
+        "supports_device_flow": supports_device,
+        "grant_types_supported": grants,
+        "scopes_supported": scopes_supported,
+        "default_scopes": least_priv_defaults,
+        "available_scopes": [s.to_dict() for s in classified_scopes],
+        "saved": bool(save),
+        "profile": saved_profile,
+        "synergies": [
+            f"Run `/t api scan {origin}` (api-atlas) to map OpenAPI operations & request/response schemas alongside OAuth.",
+            f"Run `/t oauth scopes {pid}` or open Bento Web Hub (:8760 -> OAuth & Scopes) to pick exact scopes before login.",
+            f"After `/t oauth login {pid} --client-id <id>`, tokens stay in OS vault (`key-keep`) and appear in `bento://oauth/status`.",
+        ],
+    }
 
 
 def reset_oauth_profile(provider: str, *, config_path: Path | None = None) -> dict[str, Any]:
@@ -1363,6 +1616,7 @@ __all__ = [
     "copy_code_to_clipboard",
     "default_oauth_profiles_path",
     "delete_oauth_token",
+    "discover_oauth_provider",
     "generate_pkce_pair",
     "get_oauth_profile",
     "get_valid_oauth_token",
