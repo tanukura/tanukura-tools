@@ -1,8 +1,71 @@
 # key-keep
 
-API-agnostic OS credential vault, lifecycle/AI governance, secure **OS Keystore → Hosted / Container / Kubernetes** transport, and project scaffolder.
+API-agnostic OS credential vault, **OAuth 2.0 broker & RFC 8414/OIDC/RFC 9728 auto-discovery** (23 built-in providers + custom endpoints), lifecycle/AI governance, secure **OS Keystore → Hosted / Container / Kubernetes** transport, and project scaffolder.
 
 Core runtime has **zero required external dependencies** (pure Python 3.11+ standard library) so any web/app repository can depend on it or embed it via `key-keep scaffold --mode embed`. Installing with the optional `[crypto]` extra enables vetted **ChaCha20-Poly1305** AEAD via `cryptography`.
+
+## OAuth 2.0 Broker, Scope Profiles & Auto-Discovery
+
+`key-keep` handles human-in-the-loop **OAuth 2.0 Device Flow (RFC 8628)** and **Loopback PKCE (RFC 7636)** and stores access/refresh token bundles encrypted inside the OS vault (redacted status only — raw tokens are never printed).
+
+### Built-in Provider Catalog (23 Presets)
+
+| Category | Built-in Providers |
+| :--- | :--- |
+| **Dev & AI (7)** | `cloudflare`, `github`, `gitlab`, `google` *(Android Play / GCP / Workspace)*, `huggingface`, `linear`, `microsoft` *(Entra / 365 / Graph)* |
+| **Finance & Banking (6)** | `paypal`, `quickbooks`, `ramp`, `stripe`, `truelayer` *(UK/EU Open Banking)*, `xero` |
+| **Business & Ops (5)** | `atlassian` *(Jira / Confluence)*, `figma`, `hubspot`, `notion`, `slack` |
+| **Gaming & Social (4)** | `battlenet`, `discord`, `epic`, `twitch` |
+| **Mobile & Identity (1)** | `apple` *(Sign in with Apple / iOS)* |
+
+### Automatic OAuth Provider Discovery (RFC 8414 / OIDC / RFC 9728)
+
+Any standards-compliant OAuth 2.0 / OIDC issuer or MCP resource URL can be discovered automatically — no manual endpoint copy-pasting:
+
+1. Probes `/.well-known/openid-configuration` (OpenID Connect Discovery)
+2. Probes `/.well-known/oauth-authorization-server` (RFC 8414)
+3. Probes `/.well-known/oauth-protected-resource` (RFC 9728) and recursively follows `authorization_servers`
+4. Enforces HTTPS + SSRF private-IP guards (loopback allowed only with explicit opt-in) and saves discovered providers + editable scope profiles to `oauth_profiles.json`
+
+```python
+from key_keep.oauth import discover_oauth_provider, save_oauth_profile
+
+# Discover endpoints, supported flows (PKCE / Device), and advertised scopes
+result = discover_oauth_provider("accounts.google.com")
+print(result.spec.authorization_url, result.spec.token_url, result.scopes_supported[:5])
+
+# Persist client_id + custom scope selection (never stores client_secret in JSON)
+save_oauth_profile("stripe", client_id="ca_...", scopes=["read_only"], custom_spec=None)
+```
+
+```bash
+# CLI OAuth commands
+key-keep oauth providers
+key-keep oauth login github --client-id <CLIENT_ID> --scopes repo read:user
+key-keep oauth status              # redacted metadata only (expiry, scopes, never raw tokens)
+key-keep oauth refresh github
+key-keep oauth logout github
+```
+
+> **Code Puppy & Bento Web Hub:** Inside Tanukura Bento (`tanukura-bento-suite`), use `/t oauth providers`, `/t oauth scopes <provider>`, `/t oauth discover <domain-or-url>`, or open `/t hub` → **OAuth & Scopes** to toggle scopes, discover new issuers, and run logins visually.
+
+## Android (Termux) & Mobile Usage
+
+`key-keep` is currently a **Python library + CLI** (not a standalone Android `.apk` or iOS `.ipa`).
+
+- **Android via Termux:** Because core `key-keep` uses only the Python 3.11+ standard library, it runs directly on Android inside [Termux](https://termux.dev/):
+  ```bash
+  pkg install python git
+  git clone https://github.com/tanukura/tanukura-tools.git
+  cd tanukura-tools/key-keep
+  pip install -e .
+  # Supply a master key via env (or install cryptography for ChaCha20-Poly1305)
+  export KEY_KEEP_MASTER_KEY="$(python -c 'import secrets; print(secrets.token_hex(32))')"
+  key-keep --no-native --allow-stdlib-aead backends
+  key-keep oauth providers
+  ```
+- **iOS & Android Browser:** Launch the Bento Web Hub (`/t hub`) on your workstation and open the **OAuth & Scopes** tab from any phone browser on your LAN / Tailscale.
+- **iOS & Android OAuth Providers:** Both `apple` (Sign in with Apple / iOS) and `google` (Android Play / GCP / Workspace) are built-in OAuth presets with curated scope catalogs.
 
 ## Security Architecture & Fail-Closed Defaults
 
