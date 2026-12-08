@@ -607,6 +607,174 @@ def run_sandbox(
     return result
 
 
+IMRE_BIN_IN_SANDBOX = "/cache/cargo/imre-target/release/imre"
+IMRE_BIN_CACHE_DIR = "/cache/cargo/imre-bin-cache"
+DEFAULT_IMRE_REPO = Path(os.environ.get("TANUKURA_IMRE_REPO", r"F:\REPOS\imre"))
+
+
+def _encode_bash_script(script: str) -> list[str]:
+    """Wrap a bash script in base64 transport so Windows/WSL quoting and CRLF never mangle it."""
+    import base64
+
+    clean = script.replace("\r\n", "\n")
+    b64 = base64.b64encode(clean.encode("utf-8")).decode("ascii")
+    return ["bash", "-lc", f"echo {b64} | base64 -d | bash"]
+
+
+def run_imre_algo(
+    *,
+    script_path: str | Path | None = None,
+    code: str = "",
+    script_args: Sequence[str] = (),
+    mode: str = "run",  # "run" | "benchmark" | "build"
+    imre_repo: str | Path | None = None,
+    mounts: Sequence[str] = (),
+    env: dict[str, str] | None = None,
+    timeout_s: float = 300.0,
+    memory: str = DEFAULT_MEMORY,
+    image: str = DEFAULT_IMAGE,
+) -> dict[str, Any]:
+    """AOT-compile and execute a typed Python algorithm with `imre` (`F:\\REPOS\\imre`) inside `/sandbox`.
+
+    - Uses the cached release binary at `/cache/cargo/imre-target/release/imre` (auto-building once from
+      `imre_repo` if not cached yet).
+    - Content-addresses compiled native `-O3` executables in `/cache/cargo/imre-bin-cache/<sha256>`
+      so repeat executions skip compilation and run native machine code immediately.
+    - Supports `mode="run"`, `mode="benchmark"` (CPython 3 vs Imre `-O3`), and `mode="build"`.
+    """
+    import hashlib
+    import shlex
+
+    eff_mode = (mode or "run").strip().lower()
+    if eff_mode not in ("run", "benchmark", "build"):
+        return {"ok": False, "error": f"Unsupported imre mode {mode!r}; expected 'run', 'benchmark', or 'build'."}
+
+    eff_mounts = list(mounts)
+    repo_p = Path(imre_repo).expanduser() if imre_repo else DEFAULT_IMRE_REPO
+    if repo_p.is_dir():
+        eff_mounts.append(f"{repo_p.resolve()}:/workspace/imre:ro")
+
+    if script_path is not None and str(script_path).strip():
+        sp = Path(script_path).expanduser().resolve()
+        if not sp.is_file():
+            return {"ok": False, "error": f"Python algorithm file not found: {sp}"}
+        source_bytes = sp.read_bytes()
+        eff_mounts.append(f"{sp.parent}:/workspace/input:ro")
+        container_py = f"/workspace/input/{sp.name}"
+        write_inline = ""
+        stem = sp.stem
+    elif (code or "").strip():
+        norm_code = code.replace("\r\n", "\n")
+        if not norm_code.endswith("\n"):
+            norm_code += "\n"
+        source_bytes = norm_code.encode("utf-8")
+        import base64
+
+        py_b64 = base64.b64encode(source_bytes).decode("ascii")
+        container_py = "/tmp/imre_algo.py"
+        write_inline = f"echo {py_b64} | base64 -d > {container_py}\n"
+        stem = "imre_algo"
+    else:
+        return {"ok": False, "error": "Provide either `script_path` (host .py file) or `code` (inline typed Python)."}
+
+    sha = hashlib.sha256(source_bytes).hexdigest()[:16]
+    cached_bin = f"{IMRE_BIN_CACHE_DIR}/{stem}_{sha}"
+    quoted_args = " ".join(shlex.quote(str(a)) for a in script_args)
+
+    # Auto-build imre once if the persistent cargo cache doesn't contain it yet
+    ensure_imre = (
+        f'IMRE="{IMRE_BIN_IN_SANDBOX}"\n'
+        'if [ ! -x "$IMRE" ]; then\n'
+        '  if [ -d /workspace/imre ]; then\n'
+        '    echo "[tanukura-sandbox] building imre release into /cache/cargo/imre-target..." >&2\n'
+        '    (cd /workspace/imre && CARGO_TARGET_DIR=/cache/cargo/imre-target cargo build --workspace --release --locked) >&2\n'
+        '  else\n'
+        '    echo "imre binary not cached and /workspace/imre not mounted" >&2\n'
+        '    exit 2\n'
+        '  fi\n'
+        'fi\n'
+        f'mkdir -p "{IMRE_BIN_CACHE_DIR}"\n'
+        f'if [ ! -x "{cached_bin}" ]; then\n'
+        f'  "$IMRE" build "{container_py}" -o "{cached_bin}" >&2\n'
+        '  CACHE_HIT=0\n'
+        'else\n'
+        '  CACHE_HIT=1\n'
+        'fi\n'
+    )
+
+    if eff_mode == "build":
+        tail = (
+            f'echo "__IMRE_META__:{{\\"cache_hit\\":$CACHE_HIT,\\"binary\\":\\"{cached_bin}\\",\\"sha256_prefix\\":\\"{sha}\\"}}"\n'
+            f'ls -lh "{cached_bin}"\n'
+        )
+    elif eff_mode == "benchmark":
+        tail = (
+            f't0=$(date +%s%3N); py_out=$(python3 "{container_py}" {quoted_args}); t1=$(date +%s%3N)\n'
+            'py_ms=$((t1 - t0))\n'
+            f't2=$(date +%s%3N); imre_out=$("{cached_bin}" {quoted_args}); t3=$(date +%s%3N)\n'
+            'imre_ms=$((t3 - t2))\n'
+            'echo "=== CPython 3 (${py_ms} ms) ==="\n'
+            'printf "%s\\n" "$py_out"\n'
+            'echo "=== Imre AOT -O3 (${imre_ms} ms) ==="\n'
+            'printf "%s\\n" "$imre_out"\n'
+            f'echo "__IMRE_META__:{{\\"cache_hit\\":$CACHE_HIT,\\"cpython_ms\\":$py_ms,\\"imre_ms\\":$imre_ms,\\"sha256_prefix\\":\\"{sha}\\"}}"\n'
+        )
+    else:
+        tail = (
+            f't0=$(date +%s%3N); "{cached_bin}" {quoted_args}; rc=$?; t1=$(date +%s%3N)\n'
+            'imre_ms=$((t1 - t0))\n'
+            f'echo "__IMRE_META__:{{\\"cache_hit\\":$CACHE_HIT,\\"imre_ms\\":$imre_ms,\\"sha256_prefix\\":\\"{sha}\\"}}" >&2\n'
+            'exit $rc\n'
+        )
+
+    full_sh = f"set -euo pipefail\n{write_inline}{ensure_imre}{tail}"
+    res = run_sandbox(
+        _encode_bash_script(full_sh),
+        image=image,
+        mounts=eff_mounts,
+        env=env,
+        workdir="/tmp",
+        label=f"imre-{eff_mode}",
+        timeout_s=timeout_s,
+        memory=memory,
+    )
+
+    meta: dict[str, Any] = {}
+    clean_stdout_lines: list[str] = []
+    for ln in (res.stdout or "").splitlines():
+        if ln.startswith("__IMRE_META__:"):
+            with contextlib.suppress(ValueError):
+                meta.update(json.loads(ln.split(":", 1)[1]))
+        else:
+            clean_stdout_lines.append(ln)
+    clean_stderr_lines: list[str] = []
+    for ln in (res.stderr or "").splitlines():
+        if ln.startswith("__IMRE_META__:"):
+            with contextlib.suppress(ValueError):
+                meta.update(json.loads(ln.split(":", 1)[1]))
+        else:
+            clean_stderr_lines.append(ln)
+
+    out: dict[str, Any] = {
+        "ok": res.returncode == 0,
+        "mode": eff_mode,
+        "returncode": res.returncode,
+        "elapsed_s": round(res.elapsed_s, 3),
+        "cache_hit": bool(meta.get("cache_hit")),
+        "imre_ms": meta.get("imre_ms"),
+        "cpython_ms": meta.get("cpython_ms"),
+        "speedup": (
+            round(float(meta["cpython_ms"]) / max(1.0, float(meta["imre_ms"])), 2)
+            if (meta.get("cpython_ms") is not None and meta.get("imre_ms") is not None)
+            else None
+        ),
+        "sha256_prefix": meta.get("sha256_prefix", sha),
+        "stdout": "\n".join(clean_stdout_lines).strip(),
+        "stderr": "\n".join(clean_stderr_lines).strip(),
+    }
+    return out
+
+
 def doctor_report(
     *,
     image: str = DEFAULT_IMAGE,

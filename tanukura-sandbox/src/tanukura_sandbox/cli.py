@@ -17,6 +17,7 @@ from tanukura_sandbox.runner import (
     detect_podman_backend,
     doctor_report,
     graceful_stop_container,
+    run_imre_algo,
     run_sandbox,
     stop_all_managed,
 )
@@ -62,6 +63,15 @@ def _build_parser() -> argparse.ArgumentParser:
     p_clean.add_argument("--grace", type=int, default=DEFAULT_GRACE_S)
     p_clean.add_argument("--json", action="store_true")
 
+    p_imre = sub.add_parser("imre", help="AOT-compile and execute a typed Python algorithm via Imre inside /sandbox.")
+    p_imre.add_argument("--script", default="", help="Host path to typed Python .py file")
+    p_imre.add_argument("--code", default="", help="Inline typed Python source code")
+    p_imre.add_argument("--mode", choices=("run", "benchmark", "build"), default="run")
+    p_imre.add_argument("--mount", action="append", default=[], help="Extra mount `<host>:<container>[:ro|rw]`")
+    p_imre.add_argument("--timeout", type=float, default=300.0)
+    p_imre.add_argument("--json", action="store_true")
+    p_imre.add_argument("script_args", nargs=argparse.REMAINDER, help="Arguments passed to the compiled binary (prefix with `--`).")
+
     return parser
 
 
@@ -93,6 +103,27 @@ def main(argv: Sequence[str] | None = None) -> int:
         res = cleanup_orphans(grace_s=args.grace)
         print(json.dumps(res, indent=2, ensure_ascii=False))
         return 0
+
+    if args.subcommand == "imre":
+        s_args = list(args.script_args)
+        if s_args and s_args[0] == "--":
+            s_args = s_args[1:]
+        res = run_imre_algo(
+            script_path=args.script or None,
+            code=args.code,
+            script_args=s_args,
+            mode=args.mode,
+            mounts=args.mount,
+            timeout_s=args.timeout,
+        )
+        if args.json:
+            print(json.dumps(res, indent=2, ensure_ascii=False))
+        else:
+            if res.get("stdout"):
+                sys.stdout.write(str(res["stdout"]) + "\n")
+            if res.get("stderr"):
+                sys.stderr.write(str(res["stderr"]) + "\n")
+        return int(res.get("returncode", 0 if res.get("ok") else 1))
 
     if args.subcommand == "run":
         cmd = list(args.cmd)
