@@ -7,7 +7,9 @@ import getpass
 import json
 import os
 import shlex
+import subprocess
 import sys
+import webbrowser
 from pathlib import Path
 from typing import Any
 
@@ -18,6 +20,17 @@ from .containers import (
     mount_keys_to_kubernetes,
     verify_rootless_service_ready,
 )
+from .github_pat import (
+    DEFAULT_MANAGED_ORGS,
+    build_fine_grained_pat_url,
+    detect_github_org_from_cwd,
+    enroll_github_org_pat,
+    github_org_pat_status,
+    handle_git_credential_request,
+    make_github_org_pat_key,
+    normalize_github_org,
+)
+from .github_pat_web import run_local_pat_enrollment_server
 from .governance import GovernanceViolationError, authorize_ai_credential_use
 from .manifest import KeyManifest
 from .metadata import CredentialPolicyStore
@@ -355,6 +368,95 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_oauth_logout = oauth_sub.add_parser("logout", help="Delete a stored OAuth token bundle from the vault")
     p_oauth_logout.add_argument("provider")
+
+    p_git_cred = sub.add_parser(
+        "git-credential",
+        help="Git credential helper routing github.com/<org>/<repo> strictly to GITHUB_PAT_<ORG>",
+    )
+    p_git_cred.add_argument("operation", choices=("get", "store", "erase"))
+
+    p_ghpat = sub.add_parser(
+        "github-pat",
+        help="Manage org-isolated, no-delete GitHub Fine-Grained PATs in the OS vault",
+    )
+    ghpat_sub = p_ghpat.add_subparsers(dest="ghpat_command", required=True)
+
+    p_ghpat_urls = ghpat_sub.add_parser(
+        "urls",
+        help="Generate 1-click pre-filled GitHub Fine-Grained PAT creation URLs (no repo delete)",
+    )
+    p_ghpat_urls.add_argument(
+        "--orgs",
+        nargs="+",
+        default=list(DEFAULT_MANAGED_ORGS),
+        help="Target GitHub organizations (default: storyarch-ai tanukura fablforge)",
+    )
+    p_ghpat_urls.add_argument(
+        "--expires-days",
+        type=int,
+        default=90,
+        help="Token expiration in days (1..366, default: 90)",
+    )
+    p_ghpat_urls.add_argument(
+        "--open",
+        action="store_true",
+        help="Open each pre-filled token creation page in the system browser",
+    )
+
+    p_ghpat_enroll = ghpat_sub.add_parser(
+        "enroll",
+        help="Verify (no-delete / single-org) and store Fine-Grained PAT(s) via hidden prompt or --stdin",
+    )
+    p_ghpat_enroll.add_argument(
+        "org",
+        nargs="?",
+        default="",
+        help="Single GitHub org slug (omit to enroll all --orgs interactively)",
+    )
+    p_ghpat_enroll.add_argument(
+        "--orgs",
+        nargs="+",
+        default=list(DEFAULT_MANAGED_ORGS),
+        help="Organizations to enroll when positional org is omitted",
+    )
+    p_ghpat_enroll.add_argument("--expires-days", type=int, default=90)
+    p_ghpat_enroll.add_argument("--stdin", action="store_true", help="Read single-org token from stdin")
+    p_ghpat_enroll.add_argument("--open", action="store_true", help="Open pre-filled GitHub creation page before prompting")
+    p_ghpat_enroll.add_argument("--share", action="store_true", help="Also mirror into shared vault (default: false)")
+    p_ghpat_enroll.add_argument("--no-verify", action="store_true", help="Skip live GitHub API verification")
+    p_ghpat_enroll.add_argument("--allow-classic", action="store_true", help="Allow non-github_pat_ prefix if no delete_repo scope")
+    p_ghpat_enroll.add_argument("--allow-admin", action="store_true", help="Allow Administration repository permission")
+
+    p_ghpat_status = ghpat_sub.add_parser(
+        "status",
+        help="Show redacted vault status & policy for per-org GitHub PATs (never prints tokens)",
+    )
+    p_ghpat_status.add_argument(
+        "--orgs",
+        nargs="+",
+        default=list(DEFAULT_MANAGED_ORGS),
+    )
+    p_ghpat_status.add_argument(
+        "--verify",
+        action="store_true",
+        help="Probe api.github.com live to confirm org access and no-delete enforcement",
+    )
+
+    p_ghpat_gh = ghpat_sub.add_parser(
+        "gh",
+        help="Run `gh` CLI with GH_TOKEN injected ephemerally for the current or specified org",
+    )
+    p_ghpat_gh.add_argument("--org", default="", help="Explicit GitHub org (auto-detected from git remote / workspace if omitted)")
+    p_ghpat_gh.add_argument("gh_args", nargs=argparse.REMAINDER, help="Arguments passed directly to `gh`")
+
+    p_ghpat_web = ghpat_sub.add_parser(
+        "enroll-web",
+        help="Launch ephemeral 127.0.0.1 browser vault UI to enroll per-org GitHub PATs",
+    )
+    p_ghpat_web.add_argument("--orgs", nargs="+", default=list(DEFAULT_MANAGED_ORGS))
+    p_ghpat_web.add_argument("--expires-days", type=int, default=90)
+    p_ghpat_web.add_argument("--no-browser", action="store_true", help="Do not auto-open browser tab")
+    p_ghpat_web.add_argument("--timeout", type=float, default=900.0)
 
     return parser
 
@@ -852,7 +954,178 @@ def main(argv: list[str] | None = None) -> int:
             _emit_json({"ok": False, "error": str(exc)})
             return 1
 
+    if args.command == "git-credential":
+        strict_vault = KeyringVault(
+            service=args.service,
+            use_os_native=not args.no_native,
+            allow_env=False,
+            allow_master_key_file=args.allow_master_key_file,
+            require_vetted_aead=args.require_vetted_aead,
+            os_secrets_dir=os_dir,
+            shared_vault_dir=shared_dir,
+        )
+        raw_in = sys.stdin.read() if args.operation == "get" else ""
+        out = handle_git_credential_request(args.operation, raw_in, store=strict_vault)
+        if out:
+            sys.stdout.write(out)
+            sys.stdout.flush()
+        return 0
+
+    if args.command == "github-pat":
+        pstore = CredentialPolicyStore(_default_policy_path(vault.service))
+        try:
+            if args.ghpat_command == "urls":
+                entries: list[dict[str, Any]] = []
+                for raw_org in args.orgs:
+                    clean_org = normalize_github_org(raw_org)
+                    url = build_fine_grained_pat_url(clean_org, expires_in=args.expires_days)
+                    if args.open:
+                        webbrowser.open(url)
+                    entries.append(
+                        {
+                            "org": clean_org,
+                            "vault_key": make_github_org_pat_key(clean_org),
+                            "expires_in_days": args.expires_days,
+                            "delete_repo_allowed": False,
+                            "administration_permission": "none",
+                            "create_url": url,
+                        }
+                    )
+                _emit_json({"ok": True, "tokens": entries})
+                return 0
+
+            if args.ghpat_command == "status":
+                rows = github_org_pat_status(
+                    args.orgs,
+                    store=vault,
+                    policy_store=pstore,
+                    verify_live=args.verify,
+                )
+                _emit_json({"ok": True, "service": vault.service, "orgs": rows})
+                return 0
+
+            if args.ghpat_command == "enroll":
+                if args.stdin and not args.org:
+                    _emit_json({"ok": False, "error": "--stdin requires a single target org argument"})
+                    return 2
+                targets = [args.org] if args.org else list(args.orgs)
+                results: list[dict[str, Any]] = []
+                all_ok = True
+                for raw_org in targets:
+                    clean_org = normalize_github_org(raw_org)
+                    url = build_fine_grained_pat_url(clean_org, expires_in=args.expires_days)
+                    if args.open:
+                        print(f"Opening GitHub Fine-Grained PAT page for '{clean_org}'...", file=sys.stderr)
+                        webbrowser.open(url)
+                    if args.stdin:
+                        tok = sys.stdin.read().strip()
+                        res = enroll_github_org_pat(
+                            clean_org,
+                            tok,
+                            store=vault,
+                            policy_store=pstore,
+                            expires_in_days=args.expires_days,
+                            share_globally=args.share,
+                            verify=not args.no_verify,
+                            require_fine_grained=not args.allow_classic,
+                            require_no_admin=not args.allow_admin,
+                        )
+                    else:
+                        print(
+                            f"\n[{clean_org}] Pre-filled No-Delete URL:\n  {url}\n"
+                            "  -> On GitHub: set 'Repository access' to 'All repositories', then click 'Generate token'.",
+                            file=sys.stderr,
+                        )
+                        res = {"ok": False, "org": clean_org}
+                        while True:
+                            tok = getpass.getpass(
+                                f"Paste github_pat_... for '{clean_org}' (hidden, right-click to paste, Enter to skip): "
+                            ).strip()
+                            if not tok and not args.org:
+                                res = {"org": clean_org, "skipped": True, "ok": True}
+                                break
+                            res = enroll_github_org_pat(
+                                clean_org,
+                                tok,
+                                store=vault,
+                                policy_store=pstore,
+                                expires_in_days=args.expires_days,
+                                share_globally=args.share,
+                                verify=not args.no_verify,
+                                require_fine_grained=not args.allow_classic,
+                                require_no_admin=not args.allow_admin,
+                            )
+                            if res.get("ok"):
+                                print(
+                                    f"  [OK] Stored {res['vault_key']} (no_delete_verified=True)",
+                                    file=sys.stderr,
+                                )
+                                break
+                            print(f"  [!] Verification failed: {res.get('error')}", file=sys.stderr)
+                            if args.org:
+                                break
+                            retry = input("  Try pasting again for this org? [Y/n]: ").strip().lower()
+                            if retry == "n":
+                                break
+                    if not res.get("ok"):
+                        all_ok = False
+                    results.append(res)
+                _emit_json({"ok": all_ok, "results": results})
+                return 0 if all_ok else 1
+
+            if args.ghpat_command == "gh":
+                target_org = normalize_github_org(args.org) if args.org else detect_github_org_from_cwd()
+                if not target_org:
+                    print(
+                        "key-keep: could not infer GitHub org from git remote or workspace path; pass --org <org>.",
+                        file=sys.stderr,
+                    )
+                    return 2
+                vkey = make_github_org_pat_key(target_org)
+                tok = vault.get(vkey)
+                if not tok:
+                    print(
+                        f"key-keep: missing vault key '{vkey}' for org '{target_org}'. "
+                        f"Run: key-keep github-pat enroll {target_org}",
+                        file=sys.stderr,
+                    )
+                    return 1
+                gh_cmd = list(args.gh_args)
+                if gh_cmd and gh_cmd[0] == "--":
+                    gh_cmd = gh_cmd[1:]
+                child_env = dict(os.environ)
+                child_env["GH_TOKEN"] = tok
+                child_env["GITHUB_TOKEN"] = tok
+                proc = subprocess.run(["gh", *gh_cmd], env=child_env, check=False)
+                return proc.returncode
+
+            if args.ghpat_command == "enroll-web":
+                summary = run_local_pat_enrollment_server(
+                    orgs=args.orgs,
+                    store=vault,
+                    policy_store=pstore,
+                    expires_in_days=args.expires_days,
+                    open_browser=not args.no_browser,
+                    timeout_s=args.timeout,
+                )
+                _emit_json(summary)
+                return 0 if summary.get("ok") else 1
+        except ValueError as exc:
+            _emit_json({"ok": False, "error": str(exc)})
+            return 1
+
     return 1
+
+
+def main_gh_org(argv: list[str] | None = None) -> int:
+    """Convenience entry point (`gh-org`) injecting the active org's PAT from key-keep into `gh`."""
+    raw = list(sys.argv[1:] if argv is None else argv)
+    if raw and raw[0] == "--org" and len(raw) >= 2:
+        return main(["github-pat", "gh", "--org", raw[1], "--", *raw[2:]])
+    if raw and raw[0].startswith("--org="):
+        org_val = raw[0].split("=", 1)[1]
+        return main(["github-pat", "gh", "--org", org_val, "--", *raw[1:]])
+    return main(["github-pat", "gh", "--", *raw])
 
 
 if __name__ == "__main__":

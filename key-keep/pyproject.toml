@@ -25,6 +25,7 @@ dev = [
 [project.scripts]
 key-keep = "key_keep.cli:main"
 savage-keys = "key_keep.cli:main"
+gh-org = "key_keep.cli:main_gh_org"
 
 [tool.setuptools.packages.find]
 where = ["src"]
