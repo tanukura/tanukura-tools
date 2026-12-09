@@ -38,6 +38,12 @@ from .github_pat import (
     normalize_github_org,
     verify_github_org_pat,
 )
+from .github_pat_web import (
+    bootstrap_github_org_repos,
+    build_ephemeral_repo_bootstrap_pat_url,
+    run_local_pat_enrollment_server,
+    run_local_repo_bootstrap_server,
+)
 from .governance import AIGovernanceDecision, GovernanceViolationError, authorize_ai_credential_use
 from .manifest import KeyManifest, KeySpec
 from .metadata import CredentialPolicy, CredentialPolicyStore, make_scoped_key_name
@@ -104,6 +110,13 @@ from .transport import (
     validate_hosted_url,
     verify_request_signature,
 )
+from .web_intake import (
+    KNOWN_KEY_CREATE_URLS,
+    WebIntakeItem,
+    create_web_intake_server,
+    resolve_intake_item,
+    run_web_secret_intake,
+)
 from .workflow import (
     CredentialCheckResult,
     CredentialStatus,
@@ -117,6 +130,7 @@ __all__ = [
     "DEFAULT_MANAGED_ORGS",
     "DEFAULT_SERVICE",
     "GITHUB_PAT_KEY_PREFIX",
+    "KNOWN_KEY_CREATE_URLS",
     "NO_DELETE_REPO_PERMISSIONS",
     "OAUTH_KEY_PREFIX",
     "OAUTH_PROVIDERS",
@@ -150,15 +164,19 @@ __all__ = [
     "StoreResult",
     "VaultError",
     "VaultIntegrityError",
+    "WebIntakeItem",
     "active_cipher_info",
     "android_keystore_available",
     "authorize_ai_credential_use",
+    "bootstrap_github_org_repos",
+    "build_ephemeral_repo_bootstrap_pat_url",
     "build_fine_grained_pat_url",
     "build_k8s_mount_snippet",
     "build_k8s_secret_manifest",
     "build_systemd_quadlet_secret_lines",
     "check_keys",
     "copy_code_to_clipboard",
+    "create_web_intake_server",
     "delete_oauth_token",
     "deliver_via_https",
     "deliver_via_stdin_command",
@@ -201,8 +219,12 @@ __all__ = [
     "redact_text",
     "refresh_oauth_token",
     "register_mobile_backend",
+    "resolve_intake_item",
     "resolve_oauth_provider",
     "resolve_secret_bundle",
+    "run_local_pat_enrollment_server",
+    "run_local_repo_bootstrap_server",
+    "run_web_secret_intake",
     "run_with_ephemeral_env",
     "scaffold_project",
     "seal_payload",

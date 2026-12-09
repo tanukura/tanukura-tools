@@ -16,11 +16,16 @@ import secrets
 import subprocess
 import sys
 import threading
+import urllib.error
+import urllib.parse
+import urllib.request
 import webbrowser
 from typing import Any
 
 from .github_pat import (
     DEFAULT_MANAGED_ORGS,
+    GITHUB_API_BASE,
+    GITHUB_FINE_GRAINED_NEW_URL,
     build_fine_grained_pat_url,
     enroll_github_org_pat,
     github_org_pat_status,
@@ -28,6 +33,316 @@ from .github_pat import (
 )
 from .metadata import CredentialPolicyStore
 from .store import SecretStore
+
+
+def build_ephemeral_repo_bootstrap_pat_url(org: str) -> str:
+    """Build a 1-day pre-filled GitHub Fine-Grained PAT URL for RAM-only repo creation."""
+    clean_org = normalize_github_org(org)
+    name = f"TEMP-{clean_org}-bootstrap-DELETE"[:40]
+    params = [
+        ("name", name),
+        (
+            "description",
+            f"1-day volatile RAM-only bootstrap token for creating/hardening {clean_org} repositories (delete immediately after)",
+        ),
+        ("target_name", clean_org),
+        ("expires_in", "1"),
+        ("administration", "write"),
+        ("metadata", "read"),
+    ]
+    return f"{GITHUB_FINE_GRAINED_NEW_URL}?{urllib.parse.urlencode(params)}"
+
+
+def _github_json_request(
+    method: str,
+    path: str,
+    token: str,
+    payload: dict[str, Any] | None = None,
+    *,
+    api_base: str = GITHUB_API_BASE,
+) -> tuple[int, Any]:
+    url = f"{api_base.rstrip('/')}/{path.lstrip('/')}"
+    data = json.dumps(payload).encode("utf-8") if payload is not None else None
+    headers = {
+        "Authorization": f"Bearer {token}",
+        "Accept": "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+        "User-Agent": "Tanukura-KeyKeep/0.1",
+    }
+    if data is not None:
+        headers["Content-Type"] = "application/json"
+    req = urllib.request.Request(url, data=data, method=method, headers=headers)
+    try:
+        with urllib.request.urlopen(req, timeout=20.0) as resp:
+            raw = resp.read().decode("utf-8", errors="replace")
+            return resp.status, (json.loads(raw) if raw.strip() else None)
+    except urllib.error.HTTPError as exc:
+        raw = exc.read().decode("utf-8", errors="replace") if exc.fp else ""
+        try:
+            parsed = json.loads(raw) if raw.strip() else {"message": str(exc)}
+        except json.JSONDecodeError:
+            parsed = {"message": raw or str(exc)}
+        return exc.code, parsed
+
+
+def bootstrap_github_org_repos(
+    org: str,
+    repos: list[tuple[str, str]],
+    ephemeral_token: str,
+    *,
+    private: bool = True,
+    api_base: str = GITHUB_API_BASE,
+) -> dict[str, Any]:
+    """Create & harden 1..N GitHub org repositories using a volatile RAM-only token.
+
+    Never writes ``ephemeral_token`` to any vault, file, or log.
+    """
+    clean_org = normalize_github_org(org)
+    tok = ephemeral_token.strip()
+    if not tok:
+        return {"ok": False, "org": clean_org, "error": "Bootstrap token cannot be empty."}
+    if not repos:
+        return {"ok": False, "org": clean_org, "error": "At least one repository name is required."}
+
+    visibility = "private" if private else "public"
+    results: list[dict[str, Any]] = []
+    all_ok = True
+
+    for raw_name, desc in repos:
+        rname = raw_name.strip()
+        st_get, body_get = _github_json_request("GET", f"repos/{clean_org}/{rname}", tok, api_base=api_base)
+        created = False
+        if st_get == 404:
+            st_post, body_post = _github_json_request(
+                "POST",
+                f"orgs/{clean_org}/repos",
+                tok,
+                {
+                    "name": rname,
+                    "description": desc,
+                    "private": private,
+                    "visibility": visibility,
+                    "has_issues": True,
+                    "has_projects": False,
+                    "has_wiki": False,
+                    "auto_init": False,
+                    "delete_branch_on_merge": True,
+                    "web_commit_signoff_required": True,
+                },
+                api_base=api_base,
+            )
+            if st_post not in (200, 201):
+                msg = body_post.get("message", f"HTTP {st_post}") if isinstance(body_post, dict) else f"HTTP {st_post}"
+                results.append({"repo": f"{clean_org}/{rname}", "ok": False, "error": msg})
+                all_ok = False
+                continue
+            created = True
+        elif st_get != 200:
+            msg = body_get.get("message", f"HTTP {st_get}") if isinstance(body_get, dict) else f"HTTP {st_get}"
+            results.append({"repo": f"{clean_org}/{rname}", "ok": False, "error": msg})
+            all_ok = False
+            continue
+
+        # Follow-up PATCH ensures web_commit_signoff_required & visibility settings stick on GitHub
+        _github_json_request(
+            "PATCH",
+            f"repos/{clean_org}/{rname}",
+            tok,
+            {
+                "private": private,
+                "visibility": visibility,
+                "delete_branch_on_merge": True,
+                "web_commit_signoff_required": True,
+            },
+            api_base=api_base,
+        )
+        st_vuln, _ = _github_json_request(
+            "PUT",
+            f"repos/{clean_org}/{rname}/vulnerability-alerts",
+            tok,
+            api_base=api_base,
+        )
+        st_act, _ = _github_json_request(
+            "PUT",
+            f"repos/{clean_org}/{rname}/actions/permissions",
+            tok,
+            {"enabled": True, "allowed_actions": "all", "sha_pinning_required": True},
+            api_base=api_base,
+        )
+        results.append(
+            {
+                "repo": f"{clean_org}/{rname}",
+                "ok": True,
+                "created": created,
+                "private": private,
+                "dependabot_alerts": st_vuln in (200, 204),
+                "actions_sha_pinning": st_act in (200, 204),
+            }
+        )
+
+    tok = ""
+    return {"ok": all_ok, "org": clean_org, "results": results}
+
+
+def run_local_repo_bootstrap_server(
+    org: str,
+    repos: list[tuple[str, str]],
+    *,
+    private: bool = True,
+    open_browser: bool = True,
+    timeout_s: float = 900.0,
+) -> dict[str, Any]:
+    """Launch a 1-shot ``127.0.0.1`` RAM-only UI to create & harden org repositories."""
+    clean_org = normalize_github_org(org)
+    session_token = secrets.token_urlsafe(32)
+    done_event = threading.Event()
+    final_report: dict[str, Any] = {"ok": False, "org": clean_org}
+    create_url = build_ephemeral_repo_bootstrap_pat_url(clean_org)
+
+    safe_tok = html.escape(session_token, quote=True)
+    safe_url = html.escape(create_url, quote=True)
+    vis_label = "private" if private else "public"
+    items_html = "".join(
+        f"<li><code>{html.escape(clean_org)}/{html.escape(n)}</code> ({vis_label})</li>"
+        for n, _ in repos
+    )
+
+    page = f"""<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Tanukura Key-Keep · RAM-Only GitHub Repo Bootstrap ({html.escape(clean_org)})</title>
+<style>
+  :root {{ --bg:#0b0d12; --panel:#131722; --border:#252c3f; --text:#eef1f8; --muted:#939db8;
+           --accent:#ff6b4a; --accent2:#d9387e; --ok:#2ecc71; --err:#ff5c5c; }}
+  * {{ box-sizing:border-box; font-family:system-ui,-apple-system,Segoe UI,sans-serif; }}
+  body {{ margin:0; background:var(--bg); color:var(--text); padding:32px 18px; }}
+  .wrap {{ max-width:760px; margin:0 auto; }}
+  .card {{ background:var(--panel); border:1px solid var(--border); border-radius:12px; padding:22px; }}
+  .badge {{ display:inline-block; padding:3px 10px; border-radius:999px; font-size:0.76rem;
+            background:rgba(255,107,74,0.14); color:#ff8f73; border:1px solid rgba(255,107,74,0.35); }}
+  h1 {{ font-size:1.35rem; margin:10px 0 8px; }}
+  p, li {{ color:var(--muted); font-size:0.9rem; line-height:1.5; }}
+  code {{ color:var(--text); background:#0d1018; padding:2px 6px; border-radius:5px; }}
+  a.btn, button {{ border-radius:8px; padding:10px 15px; font-size:0.9rem; font-weight:600;
+                   cursor:pointer; text-decoration:none; border:1px solid var(--border); display:inline-block; }}
+  a.btn {{ background:#1b2234; color:#fff; }}
+  button.primary {{ background:linear-gradient(135deg,var(--accent),var(--accent2)); color:#fff; border:none; }}
+  input[type="password"] {{ width:100%; background:#0d1018; border:1px solid var(--border); color:var(--text);
+                            border-radius:8px; padding:10px 12px; margin:12px 0; font-family:Consolas,monospace; }}
+  .status {{ margin-top:14px; font-size:0.9rem; white-space:pre-wrap; }}
+  .ok {{ color:var(--ok); }} .err {{ color:var(--err); }}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="card">
+    <span class="badge">Volatile RAM Only · Never Stored in Key-Keep or Disk</span>
+    <h1>Bootstrap {len(repos)} {vis_label.title()} Repositories in <code>{html.escape(clean_org)}</code></h1>
+    <p>Keep your vaulted token strictly <strong>No-Delete</strong> by using a 1-day RAM-only bootstrap token:</p>
+    <p><a class="btn" href="{safe_url}" target="_blank" rel="noopener noreferrer">1. Open 1-Day Bootstrap Token Page &nearr;</a></p>
+    <ul>{items_html}</ul>
+    <input type="password" id="pat" placeholder="Paste temporary github_pat_... here (used once in RAM, then wiped)" autocomplete="off">
+    <div><button class="primary" id="goBtn" onclick="go()">2. Create &amp; Harden Repositories</button></div>
+    <div id="status" class="status"></div>
+    <div id="cleanup" style="display:none; margin-top:16px;">
+      <a class="btn" href="https://github.com/settings/personal-access-tokens" target="_blank" rel="noopener noreferrer">
+        3. Open GitHub Tokens Page to Delete Temporary Bootstrap Token &nearr;
+      </a>
+    </div>
+  </div>
+</div>
+<script>
+const TOK = "{safe_tok}";
+async function go() {{
+  const inp = document.getElementById("pat");
+  const btn = document.getElementById("goBtn");
+  const st = document.getElementById("status");
+  const pat = inp.value.trim();
+  if (!pat) {{ st.className="status err"; st.textContent="Paste the 1-day github_pat_... token first."; return; }}
+  btn.disabled = true;
+  st.className = "status";
+  st.textContent = "Creating & hardening repositories...";
+  try {{
+    const r = await fetch("/api/bootstrap", {{
+      method: "POST",
+      headers: {{ "Content-Type": "application/json", "X-Key-Keep-Token": TOK }},
+      body: JSON.stringify({{ token: pat }})
+    }});
+    const d = await r.json();
+    inp.value = "";
+    if (d.ok) {{
+      st.className = "status ok";
+      st.textContent = "✓ Repositories created & hardened! Temporary token wiped from RAM.";
+      document.getElementById("cleanup").style.display = "block";
+    }} else {{
+      st.className = "status err";
+      st.textContent = "✗ " + (d.error || JSON.stringify(d, null, 2));
+      btn.disabled = false;
+    }}
+  }} catch (e) {{
+    st.className = "status err";
+    st.textContent = "Error: " + e;
+    btn.disabled = false;
+  }}
+}}
+</script>
+</body>
+</html>""".encode("utf-8")
+
+    class _Handler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, format: str, *args: Any) -> None:
+            return
+
+        def _send_json(self, code: int, obj: dict[str, Any]) -> None:
+            raw = json.dumps(obj).encode("utf-8")
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def do_GET(self) -> None:
+            if self.path != f"/bootstrap/{session_token}":
+                self._send_json(403, {"ok": False})
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Frame-Options", "DENY")
+            self.send_header("Content-Length", str(len(page)))
+            self.end_headers()
+            self.wfile.write(page)
+
+        def do_POST(self) -> None:
+            nonlocal final_report
+            if self.headers.get("X-Key-Keep-Token") != session_token or self.path != "/api/bootstrap":
+                self._send_json(403, {"ok": False})
+                return
+            length = int(self.headers.get("Content-Length", "0"))
+            body = json.loads(self.rfile.read(min(length, 16384)).decode("utf-8", errors="replace"))
+            ephemeral_pat = str(body.get("token", ""))
+            body.clear()
+            report = bootstrap_github_org_repos(clean_org, repos, ephemeral_pat, private=private)
+            ephemeral_pat = ""
+            final_report = report
+            self._send_json(200, report)
+            if report.get("ok"):
+                done_event.set()
+
+    httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+    port = httpd.server_address[1]
+    url = f"http://127.0.0.1:{port}/bootstrap/{session_token}"
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    print(f"KEY_KEEP_BOOTSTRAP_URL={url}", flush=True)
+    if open_browser:
+        _open_url_visible_windows(url)
+
+    done_event.wait(timeout=timeout_s)
+    httpd.shutdown()
+    httpd.server_close()
+    return final_report
 
 
 def _open_url_visible_windows(url: str) -> None:

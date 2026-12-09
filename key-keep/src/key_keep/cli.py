@@ -30,7 +30,7 @@ from .github_pat import (
     make_github_org_pat_key,
     normalize_github_org,
 )
-from .github_pat_web import run_local_pat_enrollment_server
+from .github_pat_web import run_local_pat_enrollment_server, run_local_repo_bootstrap_server
 from .governance import GovernanceViolationError, authorize_ai_credential_use
 from .manifest import KeyManifest
 from .metadata import CredentialPolicyStore
@@ -54,6 +54,7 @@ from .transport import (
     deliver_via_stdin_command,
     run_with_ephemeral_env,
 )
+from .web_intake import WebIntakeItem, resolve_intake_item, run_web_secret_intake
 from .workflow import MissingCredentialError, check_keys
 
 
@@ -161,10 +162,37 @@ def build_parser() -> argparse.ArgumentParser:
     p_check.add_argument("--keys", nargs="*", default=[])
     p_check.add_argument("--manifest", type=Path, default=None)
 
-    p_set = sub.add_parser("set", help="Store any secret key via hidden prompt or --stdin")
+    p_set = sub.add_parser("set", help="Store any secret key via hidden prompt, --stdin, or --web")
     p_set.add_argument("key")
     p_set.add_argument("--stdin", action="store_true", help="Read secret value from stdin")
+    p_set.add_argument("--web", action="store_true", help="Open 127.0.0.1 browser vault card instead of terminal prompt")
+    p_set.add_argument("--create-url", default="", help="Optional token generation page URL shown on --web card")
     p_set.add_argument("--no-share", action="store_true", help="Do not mirror into shared vault")
+
+    p_web = sub.add_parser(
+        "web-enroll",
+        help="Launch ephemeral 127.0.0.1 browser UI to mint & vault 1..N secrets (auto-closes when done)",
+    )
+    p_web.add_argument("--keys", nargs="*", default=[], help="Vault key names to collect (e.g. OPENAI_API_KEY CF_API_TOKEN)")
+    p_web.add_argument("--manifest", type=Path, default=None, help="Optional key-keep.json manifest of required keys")
+    p_web.add_argument(
+        "--github-orgs",
+        nargs="*",
+        default=[],
+        help="GitHub org slugs to include as pre-filled no-delete Fine-Grained PAT cards",
+    )
+    p_web.add_argument(
+        "--create-url",
+        action="append",
+        default=[],
+        dest="create_urls",
+        help="Custom token creation link mapping KEY=https://...",
+    )
+    p_web.add_argument("--expires-days", type=int, default=90, help="Default expiration days recorded in policy (default: 90)")
+    p_web.add_argument("--share", action="store_true", help="Also mirror secrets into shared vault")
+    p_web.add_argument("--no-verify-github", action="store_true", help="Skip live api.github.com verification for GITHUB_PAT_* keys")
+    p_web.add_argument("--no-browser", action="store_true", help="Do not auto-open browser tab")
+    p_web.add_argument("--timeout", type=float, default=900.0, help="Max wait seconds before closing loopback server")
 
     p_del = sub.add_parser("delete", help="Delete a stored key")
     p_del.add_argument("key")
@@ -458,6 +486,21 @@ def build_parser() -> argparse.ArgumentParser:
     p_ghpat_web.add_argument("--no-browser", action="store_true", help="Do not auto-open browser tab")
     p_ghpat_web.add_argument("--timeout", type=float, default=900.0)
 
+    p_ghpat_boot = ghpat_sub.add_parser(
+        "bootstrap-repos",
+        help="Launch 1-shot 127.0.0.1 RAM-only UI to create & harden org repos without storing an admin token",
+    )
+    p_ghpat_boot.add_argument("--org", required=True, help="Target GitHub organization slug")
+    p_ghpat_boot.add_argument(
+        "--repos",
+        nargs="+",
+        required=True,
+        help="Repository names (or name:description pairs) to create and harden",
+    )
+    p_ghpat_boot.add_argument("--public", action="store_true", help="Create as public instead of private (default: private)")
+    p_ghpat_boot.add_argument("--no-browser", action="store_true", help="Do not auto-open browser tab")
+    p_ghpat_boot.add_argument("--timeout", type=float, default=900.0)
+
     return parser
 
 
@@ -524,6 +567,17 @@ def main(argv: list[str] | None = None) -> int:
         return 0 if report.all_present else 1
 
     if args.command == "set":
+        if args.web:
+            pstore = CredentialPolicyStore(_default_policy_path(vault.service))
+            item = resolve_intake_item(args.key, custom_url=args.create_url)
+            summary = run_web_secret_intake(
+                [item],
+                store=vault,
+                policy_store=pstore,
+                share_globally=not args.no_share,
+            )
+            _emit_json(summary)
+            return 0 if summary.get("ok") else 1
         if args.stdin:
             secret_val = sys.stdin.read().strip()
         else:
@@ -538,6 +592,51 @@ def main(argv: list[str] | None = None) -> int:
             }
         )
         return 0 if res.ok else 1
+
+    if args.command == "web-enroll":
+        pstore = CredentialPolicyStore(_default_policy_path(vault.service))
+        url_overrides: dict[str, str] = {}
+        for pair in args.create_urls:
+            if "=" not in pair:
+                _emit_json({"ok": False, "error": f"Invalid --create-url '{pair}'; expected KEY=https://..."})
+                return 2
+            k, u = pair.split("=", 1)
+            url_overrides[k.strip()] = u.strip()
+
+        raw_keys = _resolve_keys_list(args.keys, args.manifest)
+        for org_raw in args.github_orgs:
+            gh_key = make_github_org_pat_key(org_raw)
+            if gh_key not in raw_keys:
+                raw_keys.append(gh_key)
+
+        if not raw_keys:
+            _emit_json({"ok": False, "error": "Pass --keys, --github-orgs, or --manifest to web-enroll"})
+            return 2
+
+        try:
+            items: list[WebIntakeItem] = [
+                resolve_intake_item(
+                    k,
+                    custom_url=url_overrides.get(k, ""),
+                    expires_in_days=args.expires_days,
+                )
+                for k in raw_keys
+            ]
+        except ValueError as exc:
+            _emit_json({"ok": False, "error": str(exc)})
+            return 2
+
+        summary = run_web_secret_intake(
+            items,
+            store=vault,
+            policy_store=pstore,
+            share_globally=args.share,
+            verify_github=not args.no_verify_github,
+            open_browser=not args.no_browser,
+            timeout_s=args.timeout,
+        )
+        _emit_json(summary)
+        return 0 if summary.get("ok") else 1
 
     if args.command == "delete":
         ok = vault.delete(args.key)
@@ -1110,6 +1209,24 @@ def main(argv: list[str] | None = None) -> int:
                 )
                 _emit_json(summary)
                 return 0 if summary.get("ok") else 1
+
+            if args.ghpat_command == "bootstrap-repos":
+                repo_specs: list[tuple[str, str]] = []
+                for spec in args.repos:
+                    if ":" in spec:
+                        rname, rdesc = spec.split(":", 1)
+                        repo_specs.append((rname.strip(), rdesc.strip()))
+                    else:
+                        repo_specs.append((spec.strip(), ""))
+                report = run_local_repo_bootstrap_server(
+                    args.org,
+                    repo_specs,
+                    private=not args.public,
+                    open_browser=not args.no_browser,
+                    timeout_s=args.timeout,
+                )
+                _emit_json(report)
+                return 0 if report.get("ok") else 1
         except ValueError as exc:
             _emit_json({"ok": False, "error": str(exc)})
             return 1

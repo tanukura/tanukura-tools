@@ -145,3 +145,28 @@ key-keep mount-k8s --secret-name app-secrets --namespace prod --keys OPENAI_API_
 # Scaffold key-keep into any product repository (dependency or zero-dep --mode embed)
 key-keep scaffold C:\path\to\my-app --app my-app --mode embed
 ```
+
+## Headless Agent Browser Secret Intake & Org-Isolated GitHub PATs
+
+When an AI agent or headless runner spawns subprocesses with hidden console windows (`CREATE_NO_WINDOW`), terminal `getpass` prompts are invisible—and pasting tokens into chat logs leaks secrets into transcripts. `key-keep` solves both with an ephemeral **`127.0.0.1` Loopback Browser Vault UI** (guarded by a 256-bit single-session capability URL + CSRF header + `Cache-Control: no-store`) that opens in your visible desktop browser, writes directly to the OS keystore + ChaCha20-Poly1305 vault, and **automatically closes** to wake the waiting agent as soon as all cards are vaulted:
+
+```bash
+# 1. Universal browser secret intake (1-click token links for OpenAI, Cloudflare, Stripe, GitHub orgs, etc.)
+key-keep web-enroll --keys OPENAI_API_KEY CF_API_TOKEN --github-orgs storyarch-ai tanukura fablforge
+key-keep set STRIPE_SECRET_KEY --web
+
+# 2. Org-isolated, No-Delete GitHub Fine-Grained PAT enrollment (`Administration: No access` verified live)
+key-keep github-pat enroll-web --orgs storyarch-ai tanukura fablforge
+key-keep github-pat status --verify
+
+# 3. Volatile RAM-only 1-day bootstrap UI to create & harden private org repos without ever storing an admin token
+key-keep github-pat bootstrap-repos --org storyarch-ai --repos my-new-api my-new-worker
+
+# 4. Automatic per-org Git HTTPS credential routing (`github.com/<org>/<repo>` -> `GITHUB_PAT_<ORG>`)
+git config --global credential.https://github.com.useHttpPath true
+git config --global credential.https://github.com.helper "!'key-keep' git-credential"
+
+# 5. Ephemeral per-org `gh` CLI wrapper (auto-detects org from git remote or workspace path)
+gh-org repo list
+gh-org --org storyarch-ai pr list
+```
