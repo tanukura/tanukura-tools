@@ -288,7 +288,7 @@ async function go() {{
 }}
 </script>
 </body>
-</html>""".encode("utf-8")
+</html>""".encode()
 
     class _Handler(http.server.BaseHTTPRequestHandler):
         def log_message(self, format: str, *args: Any) -> None:
